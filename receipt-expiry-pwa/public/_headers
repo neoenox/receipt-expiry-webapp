@@ -1,0 +1,14 @@
+# Cloudflare Pages のレスポンスヘッダ定義。
+# 値は oci/security-headers.js と oci/nginx.conf に揃えること
+# （ずれると片方の配信経路だけ無防備になる。一致は tests/security-headers.test.js が検査する）。
+#
+# CSP は AdSense が動く範囲の allowlist 方式にしている。Google が公式サポートするのは
+# nonce を使う strict CSP のみだが、静的ホスティングではレスポンスごとの nonce を
+# 発行できないため allowlist を採用した。広告が出なくてもアプリ本体は動作する。
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: geolocation=(), microphone=(), camera=()
+  Content-Security-Policy: default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; script-src 'self' https://pagead2.googlesyndication.com https://tpc.googlesyndication.com https://www.google.com https://www.gstatic.com https://adservice.google.com https://googleads.g.doubleclick.net https://partner.googleadservices.com https://www.googletagservices.com; style-src 'self'; img-src 'self' data: blob: https://pagead2.googlesyndication.com https://www.google.com https://www.gstatic.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com; font-src 'self'; connect-src 'self'; frame-src https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://pagead2.googlesyndication.com https://www.google.com https://www.youtube.com; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'
