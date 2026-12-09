@@ -61,6 +61,23 @@ export function isPushPayloadUnchanged(previousFingerprint, payload) {
   return previousFingerprint === pushPayloadFingerprint(payload);
 }
 
+/** テスト通知 API のエラーコードを、利用者向けの説明文にする。 */
+export function testNotifyErrorMessage(code, status) {
+  if (code === 'VAPID_NOT_CONFIGURED') {
+    return 'サーバー側の通知鍵が未設定です。管理者が通知鍵を設定するまでテスト通知は送れません。';
+  }
+  if (code === 'SUBSCRIPTION_GONE') {
+    return 'この端末の通知の登録がサーバー側にありません。通知を一度無効にしてから有効にしてください。';
+  }
+  if (code === 'RATE_LIMIT_EXCEEDED' || status === 429) {
+    return 'テスト通知の送信回数が上限に達しました。1分ほど待ってから再度お試しください。';
+  }
+  if (code === 'INVALID_SUBSCRIPTION') {
+    return '通知の登録情報が正しくありません。通知を一度無効にしてから有効にしてください。';
+  }
+  return 'テスト通知を送信できませんでした。通信環境を確認してください。';
+}
+
 function notifyHour() {
   try {
     const raw = localStorage.getItem(NOTIFY_HOUR_KEY);
@@ -381,6 +398,53 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
     }
   }
 
+  /**
+   * この端末にテスト通知を 1 通だけ送る。
+   * サーバー側の鍵未設定 / 購読なし / 送信失敗を #notify-status に出す。
+   */
+  async function sendTestNotification() {
+    if (state.sendingTestNotify) return;
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      ui.notifyStatus.textContent = 'このブラウザは通知に対応していません。';
+      return;
+    }
+    state.sendingTestNotify = true;
+    ui.notifyTestBtn.disabled = true;
+    ui.notifyStatus.textContent = 'テスト通知を送信しています…';
+    try {
+      const subscription = await currentPushSubscription();
+      if (!subscription) {
+        ui.notifyStatus.textContent = 'この端末の通知の登録が見つかりません。先に「通知を有効にする」を押してください。';
+        return;
+      }
+      // 本番と同じ本文を組み立てられるよう、一番近い期限までの日数を送る。
+      const dates = state.items
+        .map((item) => item.expiryDate)
+        .filter((date) => isValidDate(date))
+        .sort();
+      const response = await fetch('/api/push/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subscription: subscription.toJSON(),
+          daysUntil: dates[0] ? daysUntilDate(dates[0]) : null,
+        }),
+      });
+      if (response.ok) {
+        ui.notifyStatus.textContent = 'テスト通知を送信しました。数秒以内に届かない場合は端末の通知設定を確認してください。';
+        showToast('テスト通知を送信しました。');
+        return;
+      }
+      const data = await response.json().catch(() => ({}));
+      ui.notifyStatus.textContent = testNotifyErrorMessage(data?.error?.code, response.status);
+    } catch {
+      ui.notifyStatus.textContent = 'テスト通知を送信できませんでした。通信環境を確認してください。';
+    } finally {
+      state.sendingTestNotify = false;
+      ui.notifyTestBtn.disabled = false;
+    }
+  }
+
   async function disableNotifications() {
     try {
       if ('serviceWorker' in navigator) {
@@ -570,6 +634,7 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
     ui.backupInput.addEventListener('change', handleBackupFileSelected);
     ui.notifyEnableBtn.addEventListener('click', () => void enableNotifications());
     ui.notifyDisableBtn.addEventListener('click', () => void disableNotifications());
+    if (ui.notifyTestBtn) ui.notifyTestBtn.addEventListener('click', () => void sendTestNotification());
     byId('notify-hour').addEventListener('change', (event) => {
       try { localStorage.setItem(NOTIFY_HOUR_KEY, event.target.value); } catch { /* 保存不可でも反映する */ }
       // 通知時刻の変更は即時同期する。
