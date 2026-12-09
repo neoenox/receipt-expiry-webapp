@@ -3,6 +3,9 @@ import { SUBSCRIPTION_RATE } from '../../shared/limits.js';
 
 const MAX_BODY_BYTES = 2048;
 const SUB_COUNT_KEY = 'subcount:total';
+// 購読数カウンタを保持する Durable Object のインスタンス名。subscribe と同じ実体。
+const CAP_INSTANCE_NAME = 'subscription-cap';
+const CAP_URL = 'https://subscription-cap/';
 
 function validEndpoint(endpoint) {
   if (!endpoint || endpoint.length > 1000) return false;
@@ -21,6 +24,33 @@ function matchesSubscription(raw, endpoint) {
     return entry?.subscription?.endpoint === endpoint;
   } catch {
     return false;
+  }
+}
+
+/**
+ * 購読数の枠を 1 つ戻す（#80）。
+ *
+ * `SUBSCRIPTION_CAP_DO` がある環境（Cloudflare Pages）では subscribe と同じ共有
+ * インスタンスで減算する。無い環境（OCI / ローカル）では null を返し、呼び出し側が
+ * 従来どおり KV を減算する（原子的ではないため best-effort）。
+ *
+ * ここで失敗しても購読レコードは既に削除済みなので 200 を返す。カウンタが実際より
+ * 大きく残る＝上限が早く尽きる方向にしかずれないため、緩む方向の失敗は起きない。
+ */
+async function releaseCapSlot(env) {
+  const durable = env?.SUBSCRIPTION_CAP_DO;
+  if (!durable || typeof durable.idFromName !== 'function') return null;
+  try {
+    const stub = durable.get(durable.idFromName(CAP_INSTANCE_NAME));
+    const response = await stub.fetch(CAP_URL, {
+      method: 'POST',
+      body: JSON.stringify({ op: 'release' }),
+    });
+    if (!response.ok) return null;
+    const result = await response.json();
+    return { total: Number(result?.total) };
+  } catch {
+    return null;
   }
 }
 
@@ -63,6 +93,15 @@ export async function onRequestPost({ request, env }) {
     }
 
     await kv.delete(endpoint);
+
+    const released = await releaseCapSlot(env);
+    if (released) {
+      // KV 側にも反映しておく（監視・フォールバック時の初期値）。失敗は無視する。
+      if (Number.isFinite(released.total)) {
+        await kv.put(SUB_COUNT_KEY, String(released.total)).catch(() => {});
+      }
+      return json({ ok: true });
+    }
 
     // If the counter is absent/corrupt, remove it so the next subscribe
     // rebuilds it from KV instead of trusting a potentially stale value.
