@@ -123,11 +123,12 @@ export async function encryptPayload(subscription, payload) {
     { name: 'AES-GCM', iv: nonce }, aesKey, plain
   ));
 
+  // RFC 8188 header = salt(16) | rs(4, uint32 big endian) | idlen(1) | keyid(65) = 86 bytes.
   const header = new Uint8Array(86);
   header.set(salt, 0);
-  header[16] = 0x10; // rs = 4096 (16bit big endian)
-  header[17] = 0x00;
-  header.set(serverPublic, 18);
+  new DataView(header.buffer).setUint32(16, 4096); // rs = 4096 (32bit big endian)
+  header[20] = 65; // idlen == 鍵長 (非圧縮 P-256 公開鍵 65byte)
+  header.set(serverPublic, 21); // keyid = server public key
   return concatBytes(header, ciphertext);
 }
 
