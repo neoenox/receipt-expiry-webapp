@@ -25,6 +25,7 @@ function storedAdConsent() {
 }
 
 function initConsentMode() {
+  if (typeof window === 'undefined') return;
   window.dataLayer = window.dataLayer || [];
   window.gtag = function gtag() { window.dataLayer.push(arguments); };
   window.gtag('consent', 'default', {
@@ -36,6 +37,29 @@ function initConsentMode() {
 }
 
 initConsentMode();
+
+/**
+ * push 購読の送信内容を、オブジェクトのキー順に依存しない決定的な文字列へ変換する。
+ * expiryDates は順序・重複がサーバー側の意味に影響しないため集合として正規化する。
+ */
+export function pushPayloadFingerprint(payload) {
+  const subscription = payload?.subscription || {};
+  const keys = subscription.keys || {};
+  const expiryDates = Array.isArray(payload?.expiryDates) ? payload.expiryDates : [];
+  return JSON.stringify([
+    String(subscription.endpoint ?? ''),
+    String(keys.p256dh ?? ''),
+    String(keys.auth ?? ''),
+    Number(payload?.notifyHour ?? 0),
+    [...new Set(expiryDates.map((date) => String(date)))].sort(),
+  ]);
+}
+
+/** 前回送信した内容と実質同じなら true（POST を省略できる）。純粋関数。 */
+export function isPushPayloadUnchanged(previousFingerprint, payload) {
+  if (!previousFingerprint) return false;
+  return previousFingerprint === pushPayloadFingerprint(payload);
+}
 
 function notifyHour() {
   try {
@@ -88,6 +112,10 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
   // 片方の再検証で他方の警告が消えないようにするため。
   let localSubscriptionMissing = false;
   let serverSubscriptionMissing = false;
+  // 最後にサーバーが受け付けた購読内容。在庫更新のたびに POST しないためのキャッシュ。
+  let lastPushFingerprint = null;
+  // 同期中に届いたリクエストは 1 回だけやり直す（進行中の同期は最新内容を知らないため）。
+  let pushSyncPending = false;
 
   function refreshNotifyStatus() {
     if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -343,7 +371,8 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
       }
       localStorage.setItem(NOTIFY_STORAGE_KEY, '1');
       serverSubscriptionMissing = false;
-      await syncPushReminder();
+      // 有効化直後は従来どおり必ず同期する。
+      await syncPushReminder({ force: true });
       refreshNotifyStatus();
       showToast('賞味期限の通知を有効にしました。');
     } catch (error) {
@@ -367,6 +396,7 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
         }
       }
       localStorage.removeItem(NOTIFY_STORAGE_KEY);
+      lastPushFingerprint = null;
       refreshNotifyStatus();
       showToast('通知を無効にしました。');
     } catch (error) {
@@ -374,14 +404,22 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
     }
   }
 
-  async function syncPushReminder() {
+  /**
+   * 購読内容をサーバーへ同期する。
+   * 内容が前回の送信と同じなら POST を省き、force 指定時は必ず送る。
+   */
+  async function syncPushReminder({ force = false } = {}) {
     if (!isNotifyEnabled()) {
       localSubscriptionMissing = false;
       serverSubscriptionMissing = false;
+      lastPushFingerprint = null;
       refreshNotifyStatus();
       return;
     }
-    if (state.syncingPush) return;
+    if (state.syncingPush) {
+      pushSyncPending = true;
+      return;
+    }
     state.syncingPush = true;
     try {
       const subscription = await currentPushSubscription();
@@ -392,27 +430,37 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
         .map((item) => item.expiryDate)
         .filter((date) => isValidDate(date))
         .sort();
+      const payload = {
+        subscription: subscription.toJSON(),
+        nextExpiry: dates[0] || null,
+        expiryDates: dates.slice(0, 20),
+        daysUntil: dates[0] ? daysUntilDate(dates[0]) : null,
+        notifyHour: notifyHour(),
+      };
+      if (!force && isPushPayloadUnchanged(lastPushFingerprint, payload)) return;
       const response = await fetch('/api/push/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subscription: subscription.toJSON(),
-          nextExpiry: dates[0] || null,
-          expiryDates: dates.slice(0, 20),
-          daysUntil: dates[0] ? daysUntilDate(dates[0]) : null,
-
-          notifyHour: notifyHour(),
-        }),
+        body: JSON.stringify(payload),
       });
       if (response.status === 410) {
-        // サーバー側で購読が失われた場合も、ボタンを増やさず表示だけで伝える。
+        // サーバー側で購読が失われた。次回の同期で再送できるようキャッシュを捨てる。
         serverSubscriptionMissing = true;
+        lastPushFingerprint = null;
         refreshNotifyStatus();
+        return;
       }
+      // 失敗した内容はキャッシュせず、次回の同期で再送する。
+      if (!(Number(response.status) >= 400)) lastPushFingerprint = pushPayloadFingerprint(payload);
     } catch {
       // 通知の同期失敗は在庫操作を止めない。
     } finally {
       state.syncingPush = false;
+      if (pushSyncPending) {
+        pushSyncPending = false;
+        // やり直しは内容比較に任せる。進行中の同期が最新内容を送っていたら POST しない。
+        void syncPushReminder();
+      }
     }
   }
 
@@ -480,6 +528,8 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
       } catch { /* 設定の保存不可でも復元を続ける */ }
       applyStoredTheme();
       state.expiryHints = buildHintMap(await listExpiryHints());
+      // 復元した設定はサーバー側と食い違う可能性があるのでキャッシュを捨てる。
+      lastPushFingerprint = null;
       await refreshItems();
       await refreshHistorySummary();
       ui.backupStatus.textContent = `在庫${data.items.length}件・履歴${data.history.length}件・期限の記憶${data.hints.length}件・買い物${data.shopping.length}件を読み込みました。`;
@@ -522,7 +572,8 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
     ui.notifyDisableBtn.addEventListener('click', () => void disableNotifications());
     byId('notify-hour').addEventListener('change', (event) => {
       try { localStorage.setItem(NOTIFY_HOUR_KEY, event.target.value); } catch { /* 保存不可でも反映する */ }
-      void syncPushReminder();
+      // 通知時刻の変更は即時同期する。
+      void syncPushReminder({ force: true });
       refreshNotifyStatus();
       showToast(`通知時刻を日本時間 ${String(event.target.value).padStart(2, '0')}:00 にしました。`);
     });

@@ -1,6 +1,11 @@
 import { listQueuedAnalyses, updateQueuedAnalysis, deleteQueuedAnalysis } from './db.js';
-import { nextAttempt, shouldDiscard, MAX_QUEUE_ATTEMPTS } from './queue.js';
+import {
+  nextAttempt, MAX_QUEUE_ATTEMPTS, QUEUE_DISPOSITION, failureDisposition, nextRetryDelayMs,
+} from './queue.js';
 export function createQueueUI({ ui, state, showToast, submitAnalysis }) {
+  // 再試行タイマーは常に 1 本だけ保持する（多重スケジュール防止）。
+  let retryTimer = null;
+
   function renderQueueList(jobs) {
     ui.queueList.replaceChildren();
     for (const job of jobs) {
@@ -30,24 +35,47 @@ export function createQueueUI({ ui, state, showToast, submitAnalysis }) {
     ui.queueStatus.textContent = jobs.length ? `まだ読み取っていないレシート: ${jobs.length}件` : '読み取っていないレシートはありません。';
     ui.retryQueueBtn.disabled = jobs.length === 0;
     renderQueueList(jobs);
+    return jobs;
   }
 
-  /** レート制限(429)では試行回数を消費せず、次回試行時刻だけを遅らせる。 */
-  async function handleFailure(job, error) {
-    const retryAfter = Number(error?.retryAfter) || 0;
-    if (retryAfter > 0) {
-      await updateQueuedAnalysis({ ...job, nextAttemptAt: Date.now() + retryAfter * 1000 });
-      return false;
+  /**
+   * 待機中（nextAttemptAt が未来）のジョブがあればタイマーを 1 本だけ張り直す。
+   * online イベントや手動再試行の挙動はそのままに、待つだけで放置されるのを防ぐ。
+   */
+  function scheduleAutoRetry(jobs) {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
     }
-    const attempted = nextAttempt(job);
-    if (shouldDiscard(attempted)) {
+    const delay = nextRetryDelayMs(jobs);
+    if (delay === null) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void processQueue();
+    }, delay);
+  }
+
+  /**
+   * 失敗理由に応じてジョブを更新し、扱いを返す。
+   * - retry-later: 試行回数を消費せず次の試行時刻だけを遅らせる（レート制限中）。
+   * - discarded: 上限に達したのでジョブを削除する。
+   * - failed: 試行回数を 1 つ消費して保存する。
+   */
+  async function handleFailure(job, error) {
+    const disposition = failureDisposition(job, error);
+    if (disposition === QUEUE_DISPOSITION.RETRY_LATER) {
+      const retryAfter = Number(error?.retryAfter) || 0;
+      await updateQueuedAnalysis({ ...job, nextAttemptAt: Date.now() + retryAfter * 1000 });
+      return disposition;
+    }
+    if (disposition === QUEUE_DISPOSITION.DISCARDED) {
       await deleteQueuedAnalysis(job.id);
       showToast('読み取れなかったレシートを削除しました。');
-      return true;
+      return disposition;
     }
-    await updateQueuedAnalysis(attempted);
+    await updateQueuedAnalysis(nextAttempt(job));
     showToast(`再試行できませんでした: ${error.message || '不明なエラー'}`);
-    return true;
+    return disposition;
   }
 
   async function retryQueueJob(id) {
@@ -68,7 +96,8 @@ export function createQueueUI({ ui, state, showToast, submitAnalysis }) {
       } catch (error) {
         await handleFailure(job, error);
       }
-      await refreshQueueStatus();
+      const remaining = await refreshQueueStatus();
+      scheduleAutoRetry(remaining);
     } finally {
       state.processingQueue = false;
     }
@@ -91,11 +120,13 @@ export function createQueueUI({ ui, state, showToast, submitAnalysis }) {
           await submitAnalysis({ imageBase64: job.imageBase64, mimeType: job.mimeType, clientDate: job.clientDate });
           await deleteQueuedAnalysis(job.id);
         } catch (error) {
-          const discarded = await handleFailure(job, error);
-          if (discarded) break;
+          const disposition = await handleFailure(job, error);
+          // レート制限中は同じバケットを使う残りジョブも失敗するだけなので打ち切る。
+          if (disposition === QUEUE_DISPOSITION.RETRY_LATER) break;
         }
       }
-      await refreshQueueStatus();
+      const remaining = await refreshQueueStatus();
+      scheduleAutoRetry(remaining);
     } catch (error) {
       console.error('[queue]', error);
     } finally {
