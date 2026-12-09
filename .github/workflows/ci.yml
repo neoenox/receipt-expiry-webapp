@@ -35,9 +35,16 @@ jobs:
         run: npx playwright install --with-deps chromium
 
 
-      - name: Audit dependencies
+      - name: Audit production dependencies
         working-directory: receipt-expiry-pwa
-        # 既知の脆弱性は Dependabot で追跡するため、ここでは警告に留める。
+        # 本番に載る依存（dependencies）は blocking。
+        # ここが落ちたときは実際に利用者へ影響する脆弱性なので、必ず解消すること。
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit all dependencies (report only)
+        working-directory: receipt-expiry-pwa
+        # devDependencies（ビルドやテスト用ツール）の既知の脆弱性は Dependabot で追跡する。
+        # アプリの実行時には含まれないため、ここではレポートのみで CI を落とさない。
         run: npm audit --audit-level=high || true
 
       - name: Check JavaScript syntax
@@ -66,6 +73,27 @@ jobs:
       - name: Run tests
         working-directory: receipt-expiry-pwa
         run: npm test
+
+      - name: Run tests with coverage
+        working-directory: receipt-expiry-pwa
+        # カバレッジは計測とレポートのみ。閾値（--test-coverage-lines など）は導入しない。
+        # 現状値を可視化して低下に気付けるようにすることが目的。
+        # 計測対象は package.json の test:coverage で絞っている。
+        shell: bash
+        run: npm run test:coverage | tee "$RUNNER_TEMP/coverage-report.txt"
+
+      - name: Publish coverage report to job summary
+        if: always()
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/coverage-report.txt"
+          [ -f "$report" ] || exit 0
+          {
+            echo '### テストカバレッジ（閾値なし・レポートのみ）'
+            echo '```'
+            awk '/start of coverage report/,/end of coverage report/' "$report"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
 
       - name: Run E2E tests

@@ -6,12 +6,14 @@
   "scripts": {
     "start": "node oci/server.js",
     "test": "node --test tests/*.js",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"functions/shared/**\" --test-coverage-include=\"public/js/**\" tests/*.js",
     "test:e2e": "playwright test"
   },
   "dependencies": {
     "web-push": "^4.0.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.2"
   }
 }
