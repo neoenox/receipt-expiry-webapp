@@ -186,7 +186,9 @@ async function refreshItems() {
   state.items = await getAllItemsSorted();
   renderList();
 
-  await settings.syncPushReminder();
+  // 通知の同期は serviceWorker.ready を待つため、在庫表示を止めないよう待たない。
+  // 送信内容が変わっていなければ syncPushReminder 側で POST を省く。
+  void settings.syncPushReminder();
 }
 
 function renderList() {
