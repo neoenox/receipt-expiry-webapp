@@ -11,6 +11,7 @@ import { onRequestPost as onPushSubscribe } from '../functions/api/push/subscrib
 import { onRequestPost as onPushUnsubscribe } from '../functions/api/push/unsubscribe.js';
 import { onRequestGet as onPushConfig } from '../functions/api/push/config.js';
 import { createKvAdapter } from './kv-adapter.js';
+import { SECURITY_HEADERS } from './security-headers.js';
 import { sendReminders } from '../functions/shared/reminder.js';
 import { errorResponse } from '../functions/shared/http.js';
 
@@ -20,6 +21,9 @@ const HOST = process.env.HOST || '127.0.0.1';
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_ANALYZE_BODY_BYTES = 3 * 1024 * 1024;
 const DATA_DIR = process.env.DATA_DIR || '/var/lib/receipt-expiry';
+// 本番の OCI では nginx が add_header で付けるため既定は無効。nginx を挟まない
+// E2E（playwright.config.js）だけが SECURITY_HEADERS=1 で同じヘッダを再現する。
+const SECURITY_HEADERS_ENABLED = process.env.SECURITY_HEADERS === '1';
 const KV = createKvAdapter(path.join(DATA_DIR, 'store.json'));
 
 const MIME = {
@@ -130,6 +134,11 @@ async function handleStatic(req, res, url) {
 }
 
 async function handleRequest(req, res) {
+  // writeHead はここで設定したヘッダとマージされるので、全レスポンスに一括で付く。
+  if (SECURITY_HEADERS_ENABLED) {
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+  }
+
   let url;
   try {
     url = new URL(req.url, publicOrigin(req));

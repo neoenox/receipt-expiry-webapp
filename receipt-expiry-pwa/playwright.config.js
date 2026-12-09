@@ -22,6 +22,11 @@ export default defineConfig({
       // 実 API の push フローを検証するため、テスト用の VAPID 公開鍵を渡す。
       VAPID_PUBLIC_KEY: 'BBH70Vd1epc-FBv8gqa8ZrwgLMcXqJMq4eTHzloq7NW_9oBkqriptpJ100zUK_7oDv9Pb6_qLE64gxPtIJObuFk',
       DATA_DIR: process.env.TMPDIR || '/tmp',
+      // 本番 (Cloudflare Pages / nginx) と同じセキュリティヘッダを E2E でも付与し、
+      // CSP でアプリ・Service Worker・canvas が壊れないことを検証できるようにする。
+      // 注意: reuseExistingServer が効くと古いサーバ（ヘッダ無し）に繋がるため、
+      // ヘッダ検証をしたいときは 4173 を空けてから実行すること。
+      SECURITY_HEADERS: '1',
     },
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,

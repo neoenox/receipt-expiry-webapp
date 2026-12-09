@@ -3,9 +3,11 @@ name = "receipt-expiry-notify"
 main = "functions/notify.js"
 compatibility_date = "2026-11-22"
 
-# Cron は UTC。毎分実行し、reminder.js 側の notifyHour / 通知済み判定で実際の送信时刻を制御する。
+# Cron は UTC。毎時 0 分に実行し、reminder.js 側の notifyHour / 通知済み判定で実際の送信时刻を制御する。
+# 毎分実行にすると、送信対象が無い時間帯も含めて購読全件を KV 走査することになり、
+# 読み取り課金とレイテンシが無駄に増える（送信判定は時間粒度なので毎時で十分）。
 [triggers]
-crons = ["* * * * *"]
+crons = ["0 * * * *"]
 
 [[kv_namespaces]]
 binding = "PUSH_KV"
