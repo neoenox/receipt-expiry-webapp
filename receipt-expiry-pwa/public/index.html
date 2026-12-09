@@ -203,6 +203,17 @@
   </div>
 
 
+  <div id="bulk-delete-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="bulk-delete-title">
+    <div class="sheet">
+      <h2 id="bulk-delete-title">選択した食材を削除</h2>
+      <p id="bulk-delete-lead" class="sheet-lead"></p>
+      <p class="hint">理由を選ぶと今月のサマリーに反映されます。</p>
+      <button id="bulk-delete-eaten" class="menu-btn" type="button">🍽　食べた</button>
+      <button id="bulk-delete-discarded" class="menu-btn" type="button">🗑　捨てた</button>
+      <button id="bulk-delete-cancel" class="menu-btn is-ghost" type="button">キャンセル</button>
+    </div>
+  </div>
+
   <div id="settings-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="sheet sheet-wide">
       <h2 id="settings-title">設定・使い方</h2>
@@ -255,6 +266,10 @@
             <button id="notify-disable-btn" class="btn is-ghost" type="button">無効にする</button>
           </div>
           <p id="notify-status" class="hint" aria-live="polite"></p>
+          <div class="inline-actions">
+            <button id="notify-test-btn" class="btn is-ghost" type="button">テスト通知を送る</button>
+          </div>
+          <p class="hint">テスト通知はこの端末にだけ 1 通送ります。食材名は送信しません。</p>
         </section>
         <section class="settings-section">
           <h3>オフラインで撮影したレシート</h3>

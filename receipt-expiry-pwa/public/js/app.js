@@ -6,7 +6,7 @@ import { newId } from './ids.js';
 import { createQueuedAnalysis } from './queue.js';
 import { createConsumption, summarizeHistory } from './history.js';
 import { createExpiryHint, buildHintMap, normalizeFoodName } from './learning.js';
-import { filterAndSortItems, annotateResultItems, mergeQuantity } from './inventory.js';
+import { filterAndSortItems, annotateResultItems, mergeQuantity, bulkDeleteMessage } from './inventory.js';
 import { buildShoppingSuggestions } from './features2.js';
 import { createCalendarUI } from './calendarUI.js';
 import { analyzePayloads } from './analysisFlow.js';
@@ -73,8 +73,11 @@ const ui = {
 
   notifyEnableBtn: byId('notify-enable-btn'),
   notifyDisableBtn: byId('notify-disable-btn'),
+  notifyTestBtn: byId('notify-test-btn'),
   notifyStatus: byId('notify-status'),
   consumeModal: byId('consume-modal'),
+  bulkDeleteModal: byId('bulk-delete-modal'),
+  bulkDeleteLead: byId('bulk-delete-lead'),
   consumeItem: byId('consume-item'),
   cameraInput: byId('camera-input'),
   galleryInput: byId('gallery-input'),
@@ -101,9 +104,13 @@ const state = {
 
   processingQueue: false,
   consumeTarget: null,
+  // 一括削除の理由選択モーダルが対象にしている在庫。
+  bulkDeleteTargets: [],
+  bulkDeleting: false,
   expiryHints: new Map(),
 
   syncingPush: false,
+  sendingTestNotify: false,
 
   savingKey: false,
 
@@ -168,6 +175,8 @@ function openModal(element) {
 
 function closeModal(element) {
   if (element === ui.previewModal) state.previewFiles = [];
+  // 一括削除の理由選択は「閉じた＝キャンセル」として対象を捨てる。
+  if (element === ui.bulkDeleteModal) state.bulkDeleteTargets = [];
   element.classList.add('hidden');
   state.modalStack = state.modalStack.filter((item) => item !== element);
   const top = state.modalStack[state.modalStack.length - 1];
@@ -275,17 +284,45 @@ async function deleteSelectedItems() {
     showToast('削除する食材を選択してください。');
     return;
   }
-  // 一括削除は「捨てた」として記録する。選択式にするときはここで理由を受け取る。
-  const reason = 'discarded';
-  if (!window.confirm(`選択した${targets.length}件の食材を削除します。\n削除した食材は「捨てた」として記録されます。よろしいですか？`)) return;
+  // 削除の確定と「食べた / 捨てた」の選択を同じモーダルで行う。
+  state.bulkDeleteTargets = targets;
+  ui.bulkDeleteLead.textContent = `選択した${targets.length}件の食材を削除します。理由を選んでください。`;
+  openModal(ui.bulkDeleteModal);
+}
+
+function cancelBulkDelete() {
+  state.bulkDeleteTargets = [];
+  closeModal(ui.bulkDeleteModal);
+}
+
+async function finishBulkDelete(reason) {
+  if (state.bulkDeleting) return;
+  const targets = state.bulkDeleteTargets;
+  if (!targets.length) {
+    closeModal(ui.bulkDeleteModal);
+    return;
+  }
+  // 在庫だけ消えて履歴が残らない状態を避けるため、文言生成の例外は削除前に止める。
+  let message;
+  try {
+    message = bulkDeleteMessage(reason, targets.length);
+  } catch (error) {
+    showToast(error.message || '削除に失敗しました。');
+    return;
+  }
+  state.bulkDeleting = true;
   try {
     await deleteItemsWithHistory(targets, reason);
+    state.bulkDeleteTargets = [];
+    closeModal(ui.bulkDeleteModal);
     setSelectMode(false);
     await refreshItems();
     await refreshHistorySummary();
-    showToast(`${targets.length}件の食材を削除し、「捨てた」として記録しました。`);
+    showToast(message.toast);
   } catch (error) {
     showToast(error.message || '削除に失敗しました。');
+  } finally {
+    state.bulkDeleting = false;
   }
 }
 
@@ -801,6 +838,9 @@ function wireEvents() {
   ui.selectModeBtn.addEventListener('click', () => setSelectMode(true));
   ui.bulkCancelBtn.addEventListener('click', () => setSelectMode(false));
   ui.bulkDeleteBtn.addEventListener('click', () => void deleteSelectedItems());
+  byId('bulk-delete-eaten').addEventListener('click', () => void finishBulkDelete('eaten'));
+  byId('bulk-delete-discarded').addEventListener('click', () => void finishBulkDelete('discarded'));
+  byId('bulk-delete-cancel').addEventListener('click', cancelBulkDelete);
   ui.list.addEventListener('click', (event) => {
     if (!state.selectMode) return;
     const card = event.target.closest('.item-card');
@@ -884,7 +924,7 @@ function wireEvents() {
     renderList();
   });
 
-  for (const overlay of [ui.sourceModal, ui.previewModal, ui.shoppingModal, ui.resultModal, ui.editModal, ui.consumeModal, ui.settingsModal]) {
+  for (const overlay of [ui.sourceModal, ui.previewModal, ui.shoppingModal, ui.resultModal, ui.editModal, ui.consumeModal, ui.bulkDeleteModal, ui.settingsModal]) {
     overlay.addEventListener('click', (event) => {
       if (event.target === overlay) closeModal(overlay);
     });

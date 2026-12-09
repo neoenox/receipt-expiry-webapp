@@ -209,13 +209,44 @@ test('multiple items can be selected and deleted at once', async ({ page }) => {
   await page.locator('.item-card').nth(2).click();
   await expect(page.locator('.item-select input:checked')).toHaveCount(2);
 
-  page.once('dialog', (dialog) => void dialog.accept());
   await page.click('#bulk-delete-btn');
+  // 理由選択モーダルでキャンセルすると在庫は残る。
+  await expect(page.locator('#bulk-delete-modal')).toBeVisible();
+  await page.click('#bulk-delete-cancel');
+  await expect(page.locator('#bulk-delete-modal')).toBeHidden();
+  await expect(page.locator('#item-count')).toHaveText('3件');
+
+  await page.click('#bulk-delete-btn');
+  await expect(page.locator('#bulk-delete-lead')).toContainText('2件');
+  await page.click('#bulk-delete-discarded');
   await expect(page.locator('#item-count')).toHaveText('1件');
   await expect(page.locator('.item-name')).toHaveText('卵');
   await expect(page.locator('#bulk-actions')).toBeHidden();
   // 一括削除も履歴に残る（捨てた扱い）。
   await expect(page.locator('#history-summary')).toContainText('捨てた 2件');
+});
+
+test('bulk delete can record the selected items as eaten', async ({ page }) => {
+  await page.goto('/');
+  await resetStorage(page);
+  await addItem(page, 'ヨーグルト', isoDaysFromToday(3));
+  await addItem(page, '納豆', isoDaysFromToday(4));
+
+  await page.click('#select-mode-btn');
+  for (let index = 0; index < 2; index += 1) {
+    await page.locator('.item-card').nth(index).click();
+  }
+  await expect(page.locator('.item-select input:checked')).toHaveCount(2);
+
+  await page.click('#bulk-delete-btn');
+  await expect(page.locator('#bulk-delete-modal')).toBeVisible();
+  await page.click('#bulk-delete-eaten');
+
+  await expect(page.locator('#bulk-delete-modal')).toBeHidden();
+  await expect(page.locator('#item-count')).toHaveText('0件');
+  await expect(page.locator('#toast')).toContainText('食べた');
+  await expect(page.locator('#history-summary')).toContainText('食べた 2件');
+  await expect(page.locator('#history-summary')).toContainText('捨てた 0件');
 });
 
 test('offline analysis is queued and retried after reconnection', async ({ page }) => {
@@ -399,6 +430,75 @@ test('notify status warns when a push subscription is gone (410 from subscribe A
   await page.click('#settings-btn');
   await page.click('[data-settings-tab="notify"]');
   await expect(page.locator('#notify-status')).toContainText('通知を一度無効にしてから有効にしてください');
+});
+
+test('test notification button reports success and configuration errors', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
+    Notification.requestPermission = async () => 'granted';
+    const subscription = {
+      endpoint: 'https://example.test/e2e-test-notify',
+      keys: { p256dh: 'AAA', auth: 'BBB' },
+      toJSON() { return { endpoint: this.endpoint, keys: this.keys }; },
+      unsubscribe: async () => true,
+    };
+    PushManager.prototype.getSubscription = async () => subscription;
+  });
+  await page.goto('/');
+  await resetStorage(page);
+  await addItem(page, 'テスト牛乳', isoDaysFromToday(2));
+
+  const testRequests = [];
+  await page.route('**/api/push/test', async (route) => {
+    testRequests.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true }),
+    });
+  });
+
+  await page.click('#settings-btn');
+  await page.click('[data-settings-tab="notify"]');
+  await page.click('#notify-enable-btn');
+  await expect(page.locator('#notify-status')).toContainText('リマインダ通知は有効です');
+
+  await expect(page.locator('#notify-test-btn')).toBeVisible();
+  await page.click('#notify-test-btn');
+  await expect(page.locator('#notify-status')).toContainText('テスト通知を送信しました');
+  await expect.poll(() => testRequests.length).toBe(1);
+  expect(testRequests[0].subscription.endpoint).toBe('https://example.test/e2e-test-notify');
+  expect(testRequests[0].daysUntil).toBe(2);
+
+  // サーバー側の VAPID 鍵が未設定（#110）でも、黙って何も起きずにはしない。
+  await page.unroute('**/api/push/test');
+  await page.route('**/api/push/test', (route) => route.fulfill({
+    status: 503,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'VAPID_NOT_CONFIGURED' } }),
+  }));
+  await page.click('#notify-test-btn');
+  await expect(page.locator('#notify-status')).toContainText('サーバー側の通知鍵が未設定です');
+
+  // 購読が見つからない場合も操作を案内する。
+  await page.unroute('**/api/push/test');
+  await page.route('**/api/push/test', (route) => route.fulfill({
+    status: 410,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'SUBSCRIPTION_GONE' } }),
+  }));
+  await page.click('#notify-test-btn');
+  await expect(page.locator('#notify-status')).toContainText('通知を一度無効にしてから有効にしてください');
+});
+
+test('test notification button explains when there is no subscription', async ({ page }) => {
+  await page.goto('/');
+  await resetStorage(page);
+
+  await page.click('#settings-btn');
+  await page.click('[data-settings-tab="notify"]');
+  await page.click('#notify-test-btn');
+  await expect(page.locator('#notify-status')).toContainText('先に「通知を有効にする」を押してください');
 });
 
 test('notify status warns when getSubscription returns null after enabling', async ({ page }) => {
