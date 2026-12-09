@@ -11,6 +11,11 @@ const VALID_STORAGE = new Set(['fridge', 'freezer', 'pantry']);
 // バインディングがない OCI / ローカルではプロセス内カウンタにフォールバックする。
 const localRateBuckets = new Map();
 
+// Asia/Tokyo は夏時間が無く常に UTC+9。日次バケットのキーと TTL を同じ境界に揃えるため、
+// キーは toLocaleDateString、TTL は固定オフセットで計算する（両者は必ず一致する）。
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const MS_PER_DAY = 86_400_000;
+
 const responseSchema = {
   type: 'OBJECT',
   properties: {
@@ -75,8 +80,13 @@ function isValidDateString(value) {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
+/** Asia/Tokyo 基準の日付 (YYYY-MM-DD)。日次バケットと解析基準日で同じ定義を使う。 */
+function jstDateString(now) {
+  return new Date(now).toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+}
+
 function todayString() {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+  return jstDateString(Date.now());
 }
 
 function addDays(dateString, days) {
@@ -87,12 +97,13 @@ function addDays(dateString, days) {
 
 function bucketKeys(ip, now) {
   const minute = Math.floor(now / 60_000);
-  const day = new Date(now).toISOString().slice(0, 10);
   return {
     minuteKey: `rl:${ip}:m:${minute}`,
-    dayKey: `rl:${ip}:d:${day}`,
-    minuteTtl: 60,
-    dayTtl: 86_400,
+    dayKey: `rl:${ip}:d:${jstDateString(now)}`,
+    // キーが分境界で切り替わるので、TTL も書き込み時刻から60秒ではなく分境界までにする。
+    minuteTtl: Math.max(1, 60 - Math.floor((now % 60_000) / 1000)),
+    // 日次キーは JST の翌日 00:00 に失効させる（UTC 境界だと日次枠が 09:00 JST に切り替わる）。
+    dayTtl: Math.max(60, Math.ceil((MS_PER_DAY - ((now + JST_OFFSET_MS) % MS_PER_DAY)) / 1000)),
   };
 }
 
@@ -130,6 +141,10 @@ async function isRateLimited(request, env, byok) {
       ]);
       const minuteCount = Number(minuteRaw || 0) + 1;
       const dayCount = Number(dayRaw || 0) + 1;
+      // KV には原子的なインクリメントが無いため、この read-modify-write は best-effort。
+      // 同時リクエストでは互いの更新を取りこぼして過小カウントになり得る（上限が緩む方向）。
+      // ただし「書き込み → 判定」の順序は守るので、カウンタが実績より遅れたまま
+      // 判定されることはない。厳密な上限が必要な環境では RATE_LIMITER_DO を使う。
       await Promise.all([
         kv.put(minuteKey, String(minuteCount), { expirationTtl: minuteTtl }),
         kv.put(dayKey, String(dayCount), { expirationTtl: dayTtl }),
@@ -314,9 +329,15 @@ export async function onRequestPost(context) {
   }
 
   if (!geminiResponse.ok) {
-    const code = geminiResponse.status === 429 ? 'AI_QUOTA_EXCEEDED'
-      : (geminiResponse.status === 400 || geminiResponse.status === 403 ? 'AI_REQUEST_REJECTED' : 'AI_ERROR');
-    return errorResponse(502, code, await geminiFailureMessage(geminiResponse, Boolean(customApiKey)));
+    const message = await geminiFailureMessage(geminiResponse, Boolean(customApiKey));
+    // 上流の 429 はクライアントの再試行制御に必要な情報なので 429 のまま返す。
+    // errorResponse が Retry-After を付けるので、キューは待機してから再試行できる。
+    // 502 に潰すとクライアント側の待機経路（analysisFlow の 429 分岐）が働かない。
+    if (geminiResponse.status === 429) {
+      return errorResponse(429, 'AI_QUOTA_EXCEEDED', message);
+    }
+    const code = geminiResponse.status === 400 || geminiResponse.status === 403 ? 'AI_REQUEST_REJECTED' : 'AI_ERROR';
+    return errorResponse(502, code, message);
   }
 
   let result;

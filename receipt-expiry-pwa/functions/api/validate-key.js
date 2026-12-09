@@ -38,15 +38,15 @@ export async function onRequestPost({ request, env }) {
       return errorResponse(429, 'RATE_LIMIT_EXCEEDED', 'キー検証の上限に達しました。1分後にお試しください。');
     }
   } catch {
-    return json({ error: { code: 'RATE_LIMIT_UNAVAILABLE' } }, 503);
+    return errorResponse(503, 'RATE_LIMIT_UNAVAILABLE', 'キー検証の受付状態を確認できません。しばらくして再度お試しください。');
   }
 
   const parsed = await readJsonWithLimit(request, MAX_BODY_BYTES);
   if (parsed.tooLarge) return errorResponse(413, 'PAYLOAD_TOO_LARGE', 'リクエストが大きすぎます。');
-  if (parsed.invalid) return json({ error: { code: 'INVALID_REQUEST' } }, 400);
+  if (parsed.invalid) return errorResponse(400, 'INVALID_REQUEST', 'リクエストの形式が正しくありません。');
 
   const apiKey = typeof parsed.body?.apiKey === 'string' ? parsed.body.apiKey.trim().slice(0, 256) : '';
-  if (!apiKey) return json({ error: { code: 'INVALID_KEY' } }, 400);
+  if (!apiKey) return errorResponse(400, 'INVALID_KEY', 'APIキーを入力してください。');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -60,10 +60,15 @@ export async function onRequestPost({ request, env }) {
         body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }] }),
       }
     );
-    if (!response.ok) return json({ error: { code: 'INVALID_KEY' } }, 400);
-    return json({ ok: true });
+    // 上流の 400/403 だけが「キーが無効」。429/5xx はキーの妥当性と無関係なので
+    // INVALID_KEY にせず AI_UNAVAILABLE として返し、設定画面に誤った案内を出さない。
+    if (response.ok) return json({ ok: true });
+    if (response.status === 400 || response.status === 403) {
+      return errorResponse(400, 'INVALID_KEY', 'APIキーが無効です。入力内容を確認してください。');
+    }
+    return errorResponse(503, 'AI_UNAVAILABLE', 'AIサービスが混雑しています。しばらくして再度お試しください。');
   } catch {
-    return json({ error: { code: 'AI_UNAVAILABLE' } }, 502);
+    return errorResponse(503, 'AI_UNAVAILABLE', 'AIサービスに接続できませんでした。しばらくして再度お試しください。');
   } finally {
     clearTimeout(timer);
   }
