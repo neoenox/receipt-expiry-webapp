@@ -1,6 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
-import { resetStorage } from './helpers.js';
+import {
+  resetStorage,
+  isoDaysFromToday,
+  isoMonthDate,
+  isoDateTimeDaysAgo,
+  isoDatePart,
+} from './helpers.js';
 
 const ICON_PATH = fileURLToPath(new URL('../public/icons/icon-192.png', import.meta.url));
 
@@ -16,8 +22,9 @@ test('inventory add, search, sort, consume, and backup round-trip', async ({ pag
   await page.goto('/');
   await resetStorage(page);
 
-  await addItem(page, 'テスト牛乳', '2026-12-20');
-  await addItem(page, '食パン', '2026-11-25');
+  // 期限は「余裕あり（あとN日）」になる相対日付で作る（実行日で意味が変わらないように）。
+  await addItem(page, 'テスト牛乳', isoDaysFromToday(30));
+  await addItem(page, '食パン', isoDaysFromToday(10));
   await expect(page.locator('#item-count')).toHaveText('2件');
 
   await page.fill('#search-input', '牛乳');
@@ -53,7 +60,7 @@ test('inventory add, search, sort, consume, and backup round-trip', async ({ pag
 
   await page.keyboard.press('Escape');
   await resetStorage(page);
-  await addItem(page, '一時', '2026-12-01');
+  await addItem(page, '一時', isoDaysFromToday(60));
   await page.click('#settings-btn');
 
   await page.click('[data-settings-tab="data"]');
@@ -165,12 +172,19 @@ test('failed backup replacement rolls back every store and preserves the previou
 test('stale backup reminder appears and clears after exporting', async ({ page }) => {
   await page.goto('/');
   await resetStorage(page);
-  await page.evaluate(() => localStorage.setItem('receipt-expiry-last-backup', '2026-01-01T00:00:00Z'));
+  // 30 日前のバックアップ → stale（7日以上経過）としてリマインダが出る。
+  const staleBackupAt = isoDateTimeDaysAgo(30);
+  const staleBackupDate = isoDatePart(staleBackupAt);
+  await page.evaluate(
+    (value) => localStorage.setItem('receipt-expiry-last-backup', value),
+    staleBackupAt,
+  );
   await page.reload();
 
   await page.click('#settings-btn');
   await page.click('[data-settings-tab="data"]');
-  await expect(page.locator('#backup-reminder')).toContainText('2026-01-01');
+  // 表示は保存した ISO 日時の日付部分。
+  await expect(page.locator('#backup-reminder')).toContainText(staleBackupDate);
 
   const downloadPromise = page.waitForEvent('download');
   await page.click('#export-backup-btn');
@@ -181,9 +195,11 @@ test('stale backup reminder appears and clears after exporting', async ({ page }
 test('multiple items can be selected and deleted at once', async ({ page }) => {
   await page.goto('/');
   await resetStorage(page);
-  await addItem(page, '牛乳', '2026-12-20');
-  await addItem(page, '食パン', '2026-11-25');
-  await addItem(page, '卵', '2026-12-01');
+  // 既定の並び順は期限昇順。先頭=食パン(5日後)、中間=卵(12日後)、末尾=牛乳(30日後)になる
+  // 日数を選び、「先頭と末尾を消すと中間が残る」意図を実行日に依存せず保つ。
+  await addItem(page, '牛乳', isoDaysFromToday(30));
+  await addItem(page, '食パン', isoDaysFromToday(5));
+  await addItem(page, '卵', isoDaysFromToday(12));
 
   await page.click('#select-mode-btn');
   await expect(page.locator('#bulk-actions')).toBeVisible();
@@ -227,8 +243,8 @@ test('offline analysis is queued and retried after reconnection', async ({ page 
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      purchaseDate: '2026-11-23',
-      items: [{ name: 'キュー牛乳', storage: 'fridge', expiryDate: '2026-12-01', quantity: '' }],
+      purchaseDate: isoDaysFromToday(-3),
+      items: [{ name: 'キュー牛乳', storage: 'fridge', expiryDate: isoDaysFromToday(7), quantity: '' }],
     }),
   }));
   await page.context().setOffline(false);
@@ -321,7 +337,8 @@ test('notification opt-in succeeds with a subscribed push manager', async ({ pag
   });
   await page.goto('/');
   await resetStorage(page);
-  await addItem(page, '牛乳', '2026-12-20');
+  const milkExpiry = isoDaysFromToday(30);
+  await addItem(page, '牛乳', milkExpiry);
 
   // 実 API（OCI サーバー）の push ルートを使い、購読が保存されることを確認する。
   const subscribeRequests = [];
@@ -337,7 +354,7 @@ test('notification opt-in succeeds with a subscribed push manager', async ({ pag
   await expect(page.locator('#notify-status')).toContainText('リマインダ通知は有効です');
   await expect.poll(() => subscribeRequests.length).toBeGreaterThan(0);
   expect(subscribeRequests[0].subscription.endpoint).toBe('https://example.test/e2e');
-  expect(subscribeRequests[0].expiryDates).toContain('2026-12-20');
+  expect(subscribeRequests[0].expiryDates).toContain(milkExpiry);
 
   await page.selectOption('#notify-hour', '8');
   await expect(page.locator('#notify-status')).toContainText('08:00');
@@ -426,8 +443,8 @@ test('multiple receipts are previewed and merged into one result', async ({ page
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      purchaseDate: '2026-11-23',
-      items: [{ name: '牛乳', storage: 'fridge', expiryDate: '2026-12-01', quantity: '' }],
+      purchaseDate: isoDaysFromToday(-3),
+      items: [{ name: '牛乳', storage: 'fridge', expiryDate: isoDaysFromToday(7), quantity: '' }],
     }),
   }));
 
@@ -459,16 +476,18 @@ test('preview rotation and crop sliders update the canvas', async ({ page }) => 
 test('duplicate results are unselected and only selected rows are saved', async ({ page }) => {
   await page.goto('/');
   await resetStorage(page);
-  await addItem(page, '牛乳', '2026-12-01');
+  // 重複判定は「食材名 + 期限日」なので、在庫と解析結果で同じ期限日を使う。
+  const milkExpiry = isoDaysFromToday(7);
+  await addItem(page, '牛乳', milkExpiry);
 
   await page.route('**/api/analyze', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      purchaseDate: '2026-11-23',
+      purchaseDate: isoDaysFromToday(-3),
       items: [
-        { name: '牛乳', storage: 'fridge', expiryDate: '2026-12-01', quantity: '' },
-        { name: 'パン', storage: 'pantry', expiryDate: '2026-11-30', quantity: '' },
+        { name: '牛乳', storage: 'fridge', expiryDate: milkExpiry, quantity: '' },
+        { name: 'パン', storage: 'pantry', expiryDate: isoDaysFromToday(3), quantity: '' },
       ],
     }),
   }));
@@ -491,7 +510,9 @@ test('duplicate results are unselected and only selected rows are saved', async 
 test('selecting a duplicate result adds to the existing quantity', async ({ page }) => {
   await page.goto('/');
   await resetStorage(page);
-  await addItem(page, '牛乳', '2026-12-01');
+  // 在庫と同じ期限日を解析結果に返すと重複扱いになる。
+  const milkExpiry = isoDaysFromToday(7);
+  await addItem(page, '牛乳', milkExpiry);
   await page.click('.item-card-main');
   await page.fill('#edit-quantity', '2本');
   await page.click('#edit-form button[type="submit"]');
@@ -500,8 +521,8 @@ test('selecting a duplicate result adds to the existing quantity', async ({ page
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      purchaseDate: '2026-11-23',
-      items: [{ name: '牛乳', storage: 'fridge', expiryDate: '2026-12-01', quantity: '1本' }],
+      purchaseDate: isoDaysFromToday(-3),
+      items: [{ name: '牛乳', storage: 'fridge', expiryDate: milkExpiry, quantity: '1本' }],
     }),
   }));
 
@@ -519,7 +540,8 @@ test('selecting a duplicate result adds to the existing quantity', async ({ page
 test('multiple result rows that match the same stock sum into one value', async ({ page }) => {
   await page.goto('/');
   await resetStorage(page);
-  await addItem(page, '牛乳', '2026-12-01');
+  const milkExpiry = isoDaysFromToday(7);
+  await addItem(page, '牛乳', milkExpiry);
   await page.click('.item-card-main');
   await page.fill('#edit-quantity', '2本');
   await page.click('#edit-form button[type="submit"]');
@@ -528,10 +550,10 @@ test('multiple result rows that match the same stock sum into one value', async 
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      purchaseDate: '2026-11-23',
+      purchaseDate: isoDaysFromToday(-3),
       items: [
-        { name: '牛乳', storage: 'fridge', expiryDate: '2026-12-01', quantity: '1本' },
-        { name: '牛乳', storage: 'fridge', expiryDate: '2026-12-01', quantity: '2本' },
+        { name: '牛乳', storage: 'fridge', expiryDate: milkExpiry, quantity: '1本' },
+        { name: '牛乳', storage: 'fridge', expiryDate: milkExpiry, quantity: '2本' },
       ],
     }),
   }));
@@ -550,7 +572,7 @@ test('multiple result rows that match the same stock sum into one value', async 
 test('shopping list suggestions come from consumed items', async ({ page }) => {
   await page.goto('/');
   await resetStorage(page);
-  await addItem(page, '牛乳', '2026-12-20');
+  await addItem(page, '牛乳', isoDaysFromToday(30));
   await page.click('.item-card-main');
   await page.click('#edit-delete');
   await page.click('#consume-eaten');
@@ -569,7 +591,8 @@ test('shopping list suggestions come from consumed items', async ({ page }) => {
 test('calendar view groups items by expiry date and advances one month per click', async ({ page }) => {
   await page.goto('/');
   await resetStorage(page);
-  await addItem(page, '牛乳', `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-05`);
+  // カレンダーは当月を初期表示するので、どの月でも 5 日は存在する当月 5 日を使う。
+  await addItem(page, '牛乳', isoMonthDate(0, 5));
   await page.click('#view-toggle');
   await expect(page.locator('#calendar-view')).toBeVisible();
   await expect(page.locator('#calendar-view')).toContainText('牛乳');
