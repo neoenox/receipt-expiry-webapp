@@ -78,16 +78,29 @@ test('CSP はアプリの要件を満たすディレクティブを含む', () =
   assert.ok(imgSrc.includes('blob:'));
 
   assert.ok(directives.has('frame-src'), '広告 iframe の許可先が必要');
-  assert.deepEqual(directives.get('connect-src'), ["'self'"]);
+  // AdSense の品質計測（SODAR）が adtrafficquality.google へ接続するため、
+  // 自オリジンと併せて広告計測ホストを許可する（実測で必須と確認）。
+  const connectSrc = directives.get('connect-src');
+  assert.ok(connectSrc.includes("'self'"));
+  assert.ok(connectSrc.some((value) => value.includes('adtrafficquality.google')));
   assert.deepEqual(directives.get('frame-ancestors'), ["'none'"]);
 });
 
 test('CSP に危険な緩和（unsafe-eval / ワイルドカード）を入れない', () => {
-  for (const name of ['script-src', 'style-src', 'default-src']) {
+  // style-src の 'unsafe-inline' は AdSense が広告差のレイアウト用にインライン
+  // スタイルを注入するため意図的に許可している（script-src は厳格なまま）。
+  // それ以外のディレクティブではインラインを許可しない。
+  for (const name of ['script-src', 'default-src']) {
     const directive = CONTENT_SECURITY_POLICY.split('; ').find((value) => value.startsWith(`${name} `));
     if (!directive) continue;
     assert.ok(!directive.includes("'unsafe-eval'"), `${name} に 'unsafe-eval' を入れない`);
     assert.ok(!directive.includes("'unsafe-inline'"), `${name} に 'unsafe-inline' を入れない`);
     assert.ok(!/(^|\s)(\*|https?:)(\s|$)/.test(directive), `${name} にワイルドカード/スキーム全体を入れない`);
   }
+
+  // AdSense 対応で許可している緩和は、理由付きで固定化する（黙って外すと広告が壊れる）。
+  const styleSrc = CONTENT_SECURITY_POLICY.split('; ')
+    .find((value) => value.startsWith('style-src '))
+    .split(' ');
+  assert.ok(styleSrc.includes("'unsafe-inline'"), 'AdSense のインラインスタイルに必要');
 });
