@@ -50,7 +50,8 @@ test('metrics ignores client-supplied count and always increments by one', async
     });
     const response = await onMetricsPost({ request, env: { PUSH_KV: kv } });
     assert.equal(response.status, 200, `count=${String(count)} は受理されるべき`);
-    const keys = [...store.keys()];
+    // レート制限用の `metrics:rl:*` が同居するため、集計キーだけを見る。
+    const keys = [...store.keys()].filter((key) => key.startsWith('metrics:success:'));
     assert.equal(keys.length, 1);
     assert.match(keys[0], /^metrics:success:\d{4}-\d{2}-\d{2}$/);
     assert.equal(store.get(keys[0]), '1', '保存値は1増えるだけ');

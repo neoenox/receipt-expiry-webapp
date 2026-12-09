@@ -14,6 +14,9 @@ export const SUBSCRIPTION_RATE = Object.freeze({
 
 export const VALIDATE_RATE_PER_MINUTE = 10;
 
+// 計測は 1 解析あたり 1 リクエストなので、通常利用では弾かれない値にする。
+export const METRICS_RATE_PER_MINUTE = 60;
+
 /** 解析リクエストの分/日上限を返す。 */
 export function analysisLimits(byok) {
   const limits = byok ? ANALYSIS_RATE.byok : ANALYSIS_RATE.shared;

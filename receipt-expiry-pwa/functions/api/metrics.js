@@ -1,9 +1,9 @@
 import { clientIp, errorResponse, json, readJsonWithLimit, requireSameOriginJson } from '../shared/http.js';
+import { METRICS_RATE_PER_MINUTE } from '../shared/limits.js';
 
 const MAX_BODY_BYTES = 1024;
 // 解析のレート制限とは別枠。正常なアプリ利用は 1 解析あたり 1 リクエストなので、
 // 60/分あれば通常利用では弾かれず、計測値の水増しは抑えられる。
-const RATE_PER_MINUTE = 60;
 
 // KV が使えない環境（OCI / ローカル / KV 障害時）向けのプロセス内カウンタ。
 const localBuckets = new Map();
@@ -25,7 +25,7 @@ async function isRateLimited(request, env) {
       const key = `metrics:rl:${ip}:${window}`;
       const count = Number(await kv.get(key) || 0) + 1;
       await kv.put(key, String(count), { expirationTtl: 60 });
-      return count > RATE_PER_MINUTE;
+      return count > METRICS_RATE_PER_MINUTE;
     } catch {
       // KV 障害時は下のプロセス内カウンタへ。
     }
@@ -43,13 +43,18 @@ async function isRateLimited(request, env) {
     }
   }
   localBuckets.set(ip, bucket);
-  return bucket.count > RATE_PER_MINUTE;
+  return bucket.count > METRICS_RATE_PER_MINUTE;
 }
 
 export async function onRequestPost({ request, env }) {
   const rejected = requireSameOriginJson(request, env?.PUBLIC_ORIGIN);
   if (rejected) return rejected;
 
+  const parsed = await readJsonWithLimit(request, MAX_BODY_BYTES);
+  if (parsed.tooLarge) return json({ error: { code: 'PAYLOAD_TOO_LARGE' } }, 413);
+  if (parsed.invalid) return json({ error: { code: 'INVALID_REQUEST' } }, 400);
+
+  // 本文の検証が済んでから数える。壊れたリクエストにレート枠を消費させない。
   try {
     if (await isRateLimited(request, env)) {
       return errorResponse(429, 'RATE_LIMIT_EXCEEDED', '計測リクエストの上限に達しました。');
@@ -57,10 +62,6 @@ export async function onRequestPost({ request, env }) {
   } catch {
     // 判定に失敗しても計測は受け付ける（落としても失うのは計測値だけ）。
   }
-
-  const parsed = await readJsonWithLimit(request, MAX_BODY_BYTES);
-  if (parsed.tooLarge) return json({ error: { code: 'PAYLOAD_TOO_LARGE' } }, 413);
-  if (parsed.invalid) return json({ error: { code: 'INVALID_REQUEST' } }, 400);
 
   const kind = parsed.body?.kind === 'error' ? 'error' : 'success';
   // count は受け付けるが無視する。呼び出し側の値に関わらず 1 リクエスト = 1 加算。
