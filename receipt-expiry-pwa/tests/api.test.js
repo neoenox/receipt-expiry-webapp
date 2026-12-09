@@ -57,6 +57,24 @@ test('metrics ignores client-supplied count and always increments by one', async
   }
 });
 
+test('metrics rejects an oversized body with 413', async () => {
+  const store = new Map();
+  const kv = {
+    async get(key) { return store.get(key) ?? null; },
+    async put(key, value) { store.set(key, value); },
+  };
+  const request = new Request(`${ORIGIN}/api/metrics`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: ORIGIN },
+    // MAX_BODY_BYTES = 1024。余白を大きめに取って確実に超えさせる。
+    body: JSON.stringify({ kind: 'success', padding: 'x'.repeat(4096) }),
+  });
+  const response = await onMetricsPost({ request, env: { PUSH_KV: kv } });
+  assert.equal(response.status, 413);
+  assert.equal((await response.json()).error.code, 'PAYLOAD_TOO_LARGE');
+  assert.equal(store.size, 0, '413 のときは KV を書かないこと');
+});
+
 test('validate-key fails closed when rate-limit KV is unavailable', async (t) => {
   // KV が読めない場合も書けない場合も、検証を通さず 503 にする。
   let fetchCalled = false;

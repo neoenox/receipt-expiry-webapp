@@ -34,3 +34,16 @@ export function daysUntilDate(dateString, now = new Date()) {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   return Math.round((target.getTime() - today.getTime()) / 86_400_000);
 }
+
+/**
+ * 残日数の区分。表示（バッジの色・文言）は呼び出し側が決め、
+ * ここでは境界（<0 / ===0 / <=3）だけを 1 か所に集約する。
+ * `daysUntilDate()` が null（期限不明）のときは 'unknown'。
+ */
+export function expiryUrgency(days) {
+  if (typeof days !== 'number' || !Number.isFinite(days)) return 'unknown';
+  if (days < 0) return 'expired';
+  if (days === 0) return 'today';
+  if (days <= 3) return 'soon';
+  return 'safe';
+}

@@ -9,7 +9,7 @@ import { filterAndSortItems, annotateResultItems, mergeQuantity, MAX_QUANTITY_LE
 import { buildShoppingSuggestions, buildCalendar, shiftMonth, cropRect, retryDelayMs } from '../public/js/features2.js';
 import { jstDate, shouldSendAtHour } from '../functions/shared/schedule.js';
 import { analyzePayloads } from '../public/js/analysisFlow.js';
-import { isValidDate, formatDate, todayISO, defaultExpiryISO, daysUntilDate } from '../public/js/dates.js';
+import { isValidDate, formatDate, todayISO, defaultExpiryISO, daysUntilDate, expiryUrgency } from '../public/js/dates.js';
 import { dataUrlMime, base64FromDataUrl, nextQuality } from '../public/js/imageOptions.js';
 import { buildReminderBody } from '../functions/shared/reminder.js';
 
@@ -196,6 +196,41 @@ test('date helpers validate and format calendar dates', () => {
   assert.equal(formatDate(new Date(2026, 10, 5)), '2026-11-05');
   assert.equal(todayISO(new Date(2026, 10, 5)), '2026-11-05');
   assert.equal(defaultExpiryISO(new Date(2026, 10, 25)), '2026-12-02');
+});
+
+test('daysUntilDate counts calendar days for -1/0/1/3/4', () => {
+  // 旧 calcRemainingDays（Math.ceil）は DST の 25 時間日で +1 ずれていた。
+  // 現在は dates.js の 1 実装だけなので、境界日数がそのまま返ることを固定する。
+  const now = new Date(2026, 10, 22, 23, 30);
+  const cases = [
+    ['2026-11-21', -1],
+    ['2026-11-22', 0],
+    ['2026-11-23', 1],
+    ['2026-11-25', 3],
+    ['2026-11-26', 4],
+  ];
+  for (const [date, expected] of cases) {
+    assert.equal(daysUntilDate(date, now), expected, `${date} は ${expected} 日`);
+  }
+});
+
+test('expiryUrgency keeps the badge thresholds unchanged', () => {
+  // app.js の statusFor() はこの区分だけを参照する（表示文言は app.js 側）。
+  const cases = [
+    [-2, 'expired'],
+    [-1, 'expired'],
+    [0, 'today'],
+    [1, 'soon'],
+    [3, 'soon'],
+    [4, 'safe'],
+    [30, 'safe'],
+    [null, 'unknown'],
+    [undefined, 'unknown'],
+    [NaN, 'unknown'],
+  ];
+  for (const [days, expected] of cases) {
+    assert.equal(expiryUrgency(days), expected, `days=${String(days)}`);
+  }
 });
 
 

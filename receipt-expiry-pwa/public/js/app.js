@@ -1,7 +1,7 @@
 import { initDB, addItemsBulk, getAllItemsSorted, updateItem, deleteItem, deleteItemsWithHistory, enqueueAnalysis, addConsumption, listConsumption, saveExpiryHint, listExpiryHints, addShoppingItems, listShoppingItems, deleteShoppingItem } from './db.js';
 import { processReceiptImage, renderPreviewCanvas, loadImageElement } from './imageProcessor.js';
 import { analyzeReceipt } from './apiClient.js';
-import { isValidDate, todayISO, defaultExpiryISO, daysUntilDate } from './dates.js';
+import { isValidDate, todayISO, defaultExpiryISO, daysUntilDate, expiryUrgency } from './dates.js';
 import { newId } from './ids.js';
 import { createQueuedAnalysis } from './queue.js';
 import { createConsumption, summarizeHistory } from './history.js';
@@ -116,6 +116,9 @@ const state = {
   previewRotate: 0,
   calendarYear: new Date().getFullYear(),
   calendarMonth: new Date().getMonth(),
+  // refreshShopping() が毎回丸ごと入れ替える買い物リストのキャッシュ。
+  // 「在庫へ」操作で id から引くため、初期化を揃えておく。
+  shoppingCache: [],
 };
 
 
@@ -137,10 +140,17 @@ const settings = createSettings({
 
 
 function statusFor(days) {
-  if (days < 0) return { className: 'badge-expired', urgency: 'expired', label: `期限切れ (${Math.abs(days)}日超過)` };
-  if (days === 0) return { className: 'badge-warning', urgency: 'soon', label: '今日まで' };
-  if (days <= 3) return { className: 'badge-warning', urgency: 'soon', label: `あと${days}日` };
-  return { className: 'badge-safe', urgency: 'safe', label: `あと${days}日` };
+  // 境界判定は dates.js に集約する（daysUntilDate と同じ場所で管理する）。
+  switch (expiryUrgency(days)) {
+    case 'expired':
+      return { className: 'badge-expired', urgency: 'expired', label: `期限切れ (${Math.abs(days)}日超過)` };
+    case 'today':
+      return { className: 'badge-warning', urgency: 'soon', label: '今日まで' };
+    case 'soon':
+      return { className: 'badge-warning', urgency: 'soon', label: `あと${days}日` };
+    default:
+      return { className: 'badge-safe', urgency: 'safe', label: `あと${days}日` };
+  }
 }
 
 /* ---------- 共通UI ---------- */
@@ -388,7 +398,16 @@ async function submitProcessed(payloads) {
   }
 }
 
+/** サーバーが受け付ける計測種別。列挙外は送らない。 */
+const METRIC_KINDS = new Set(['success', 'error']);
+
+/**
+ * 解析結果の件数を /api/metrics へ送る。
+ * @param {'success' | 'error'} kind
+ * @param {number} count
+ */
 function reportMetric(kind, count = 1) {
+  if (!METRIC_KINDS.has(kind)) return;
   void fetch('/api/metrics', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
