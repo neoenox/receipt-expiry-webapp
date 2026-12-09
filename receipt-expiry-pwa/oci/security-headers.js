@@ -20,14 +20,17 @@
  *                         settings.js が adsbygoogle.js を動的挿入するため pagead2 は必須。
  *                         'unsafe-inline' / 'unsafe-eval' は使わない（このアプリに
  *                         inline script も eval も無い）。
- *   style-src 'self'    : CSS は外部ファイルのみ。JS からの見た目変更は CSSOM
- *                         (element.style.display = ...) なので CSP の対象外。
- *                         inline の style="" 属性を書きたくなったらここを見直す。
+ *   style-src 'self' 'unsafe-inline' : CSS は外部ファイルのみだが、AdSense は
+ *                         広告枠のレイアウト用にインラインスタイルを注入するため
+ *                         'unsafe-inline' が必要（実測で確認済み）。script-src は
+ *                         厳格なままなのでスクリプト注入の面は変わらない。
+ *                         JS からの見た目変更は CSSOM なので元々 CSP の対象外。
  *   img-src             : レシート写真のプレビューが data:（canvas.toDataURL）と
  *                         blob:（URL.createObjectURL）を使う。広告素材の配信元も許可。
  *   font-src 'self'     : システムフォントのみで外部フォントは使わない。
- *   connect-src 'self'  : fetch/XHR は自オリジンの /api/* のみ。広告系の計測通信は
- *                         意図的に許可しない（プライバシー優先）。
+ *   connect-src         : アプリの通信は自オリジンの /api/* のみだが、AdSense の
+ *                         品質計測（SODAR）が adtrafficquality.google へ接続する。
+ *                         許可しないと広告の計測が失敗する（実測で確認済み）。
  *   frame-src           : 広告 iframe のみ許可。
  *   media-src           : 現状メディアは無いが blob: の再生に備えておく。
  *   worker-src 'self'   : Service Worker（/sw.js）の登録に必要。
@@ -55,7 +58,7 @@ export const CONTENT_SECURITY_POLICY = [
     'https://partner.googleadservices.com',
     'https://www.googletagservices.com',
   ].join(' '),
-  "style-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
   [
     "img-src 'self' data: blob:",
     'https://pagead2.googlesyndication.com',
@@ -65,7 +68,13 @@ export const CONTENT_SECURITY_POLICY = [
     'https://tpc.googlesyndication.com',
   ].join(' '),
   "font-src 'self'",
-  "connect-src 'self'",
+  [
+    "connect-src 'self'",
+    'https://*.adtrafficquality.google',
+    'https://pagead2.googlesyndication.com',
+    'https://googleads.g.doubleclick.net',
+    'https://www.google.com',
+  ].join(' '),
   [
     'frame-src',
     'https://googleads.g.doubleclick.net',
