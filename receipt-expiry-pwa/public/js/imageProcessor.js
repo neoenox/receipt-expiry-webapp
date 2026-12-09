@@ -4,11 +4,23 @@ import { cropRect } from './features2.js';
 const MAX_SIZE = 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
+/**
+ * 利用者にそのまま見せてよいメッセージを持つエラー。
+ * 呼び出し側（app.js）はこの型かどうかで「そのまま表示 / 汎用文言へ置換」を
+ * 判断する。文言ではなく型で分類するので、メッセージを変えても挙動は変わらない。
+ */
+export class ImageProcessingError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ImageProcessingError';
+  }
+}
+
 /** 回転とクロップを適用した canvas を返す（プレビューと本番処理で共有）。 */
 export function renderPreviewCanvas(source, { rotate = 0, crop = {}, maxSize = MAX_SIZE } = {}) {
   const originalWidth = source.width || source.naturalWidth;
   const originalHeight = source.height || source.naturalHeight;
-  if (!originalWidth || !originalHeight) throw new Error('画像のサイズを取得できませんでした。');
+  if (!originalWidth || !originalHeight) throw new ImageProcessingError('画像のサイズを取得できませんでした。');
 
   const swap = Number(rotate) % 180 !== 0;
   const rotatedWidth = swap ? originalHeight : originalWidth;
@@ -18,7 +30,7 @@ export function renderPreviewCanvas(source, { rotate = 0, crop = {}, maxSize = M
   intermediate.width = rotatedWidth;
   intermediate.height = rotatedHeight;
   const ictx = intermediate.getContext('2d');
-  if (!ictx) throw new Error('画像を処理できませんでした。');
+  if (!ictx) throw new ImageProcessingError('画像を処理できませんでした。');
   ictx.fillStyle = '#ffffff';
   ictx.fillRect(0, 0, rotatedWidth, rotatedHeight);
   ictx.translate(rotatedWidth / 2, rotatedHeight / 2);
@@ -34,7 +46,7 @@ export function renderPreviewCanvas(source, { rotate = 0, crop = {}, maxSize = M
   canvas.width = targetWidth;
   canvas.height = targetHeight;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('画像を処理できませんでした。');
+  if (!ctx) throw new ImageProcessingError('画像を処理できませんでした。');
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, targetWidth, targetHeight);
   ctx.drawImage(intermediate, rect.x, rect.y, rect.width, rect.height, 0, 0, targetWidth, targetHeight);
@@ -47,10 +59,10 @@ export function renderPreviewCanvas(source, { rotate = 0, crop = {}, maxSize = M
  */
 export async function processReceiptImage(file, options = {}) {
   if (!file || typeof file.type !== 'string' || !file.type.startsWith('image/')) {
-    throw new Error('画像ファイルを選択してください。');
+    throw new ImageProcessingError('画像ファイルを選択してください。');
   }
   if (typeof file.size === 'number' && file.size > MAX_FILE_BYTES) {
-    throw new Error('画像ファイルが大きすぎます。別の画像をお試しください。');
+    throw new ImageProcessingError('画像ファイルが大きすぎます。別の画像をお試しください。');
   }
 
 
@@ -77,9 +89,11 @@ export async function processReceiptImage(file, options = {}) {
         return { base64, mimeType };
       }
     }
-    throw new Error('画像データを圧縮できませんでした。別の画像をお試しください。');
+    throw new ImageProcessingError('画像データを圧縮できませんでした。別の画像をお試しください。');
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('画像')) throw error;
+    // 自分で投げた「利用者向けメッセージ」だけをそのまま通し、
+    // ブラウザ由来のメッセージ（内部情報を含み得る）は汎用文言に包む。
+    if (error instanceof ImageProcessingError) throw error;
     throw new Error(describeImageError(error));
   } finally {
     if (release) release();

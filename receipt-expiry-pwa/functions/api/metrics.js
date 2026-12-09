@@ -7,6 +7,7 @@ export async function onRequestPost({ request, env }) {
   if (rejected) return rejected;
 
   const parsed = await readJsonWithLimit(request, MAX_BODY_BYTES);
+  if (parsed.tooLarge) return json({ error: { code: 'PAYLOAD_TOO_LARGE' } }, 413);
   if (parsed.invalid) return json({ error: { code: 'INVALID_REQUEST' } }, 400);
 
   const kind = parsed.body?.kind === 'error' ? 'error' : 'success';

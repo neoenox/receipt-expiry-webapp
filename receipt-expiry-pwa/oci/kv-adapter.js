@@ -7,6 +7,20 @@ import path from 'node:path';
  * 値は { v: <value>, e: <expiry epoch ms> } の形で保存し、TTL も永続化する。
  * 書き込みはこのプロセス内で直列化される。複数プロセスから同じファイルを
  * 書かないこと（notify は server.js 内のタイマーに統合済み）。
+ *
+ * ## 単一プロセス前提（OCI）
+ * ロックファイルによる多重起動検知は *意図的に入れていない*。理由:
+ *   1. クラッシュ / OOM / systemd の強制停止で `*.lock` が残ると、次回起動が
+ *      永久に失敗する（可用性の方が「二重通知」より重い）。
+ *   2. ファイルロックは PID 再利用や別ホストからの NFS 越しアクセスを判別できず、
+ *      「ロックが取れた＝多重起動していない」という保証にならない。
+ *   3. このアダプタは E2E でもプロセスごとに生成され（playwright の webServer）、
+ *      ロックを取るとテストが並列実行時に互いを妨害し得る。
+ *
+ * 代わりに、次の運用前提を README と `oci/receipt-expiry.service`（Type=simple /
+ * 単一インスタンス）で明示する。同じ `DATA_DIR` を 2 プロセスで共有すると
+ * last-write-wins でカウンタや購読が欠落する。水平分割する場合は Cloudflare KV /
+ * Durable Object など、外部の強整合ストアへ置き換えること。
  */
 export function createKvAdapter(filePath) {
   /** @type {Map<string, {v: unknown, e?: number}>} */

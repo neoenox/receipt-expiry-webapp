@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetStorage } from './helpers.js';
+import { isoDaysFromToday, resetStorage } from './helpers.js';
 
 /**
  * webServer は SECURITY_HEADERS=1 で起動しているため、このテストは本番
@@ -33,7 +33,7 @@ test('セキュリティヘッダが付与され、CSP がアプリを壊さな�
   await resetStorage(page);
   await page.click('#add-btn');
   await page.fill('#edit-name', 'CSPテスト牛乳');
-  await page.fill('#edit-expiry', '2026-12-20');
+  await page.fill('#edit-expiry', isoDaysFromToday(30));
   await page.click('#edit-form button[type="submit"]');
   await expect(page.locator('.item-name', { hasText: 'CSPテスト牛乳' })).toBeVisible();
   await expect(page.locator('#item-count')).toHaveText('1件');
