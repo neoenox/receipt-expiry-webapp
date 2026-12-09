@@ -424,7 +424,14 @@ test('notify status warns when a push subscription is gone (410 from subscribe A
 
   await page.click('#settings-btn');
   await page.click('[data-settings-tab="notify"]');
+  // 410 が実際に返るのを待つ。同期が進行中で 1 回目が吸収された場合でも、
+  // やり直しの POST をここで確実に捕捉する（テキスト不一致ではなく原因が分かる形で落とす）。
+  const gone = page.waitForResponse(
+    (response) => response.url().includes('/api/push/subscribe') && response.status() === 410,
+    { timeout: 10_000 },
+  );
   await page.click('#notify-enable-btn');
+  await gone;
   await expect(page.locator('#notify-status')).toContainText('通知を一度無効にしてから有効にしてください');
   await page.click('#settings-close');
   await page.click('#settings-btn');
