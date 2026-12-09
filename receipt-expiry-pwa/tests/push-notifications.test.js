@@ -283,3 +283,45 @@ test('scheduled-hour retry is suppressed for an expiry already notified today', 
   assert.equal(shouldSendAtHour({ notifyHour: 6 }, now, today), false);
   assert.equal(shouldSendAtHour({ notifyHour: 6 }, now, null), true);
 });
+
+test('reminders only read subscription keys and skip bookkeeping entries', async () => {
+  const now = new Date('2026-11-23T21:00:00Z'); // JST 06:00, 2026-11-24
+  const today = jstDate(now);
+  const endpoint = 'https://push.example.test/sub';
+  const store = new Map([
+    [endpoint, JSON.stringify({
+      subscription: subscription(endpoint),
+      nextExpiry: today,
+      expiryDates: [today],
+      notifyHour: 6,
+      daysUntil: 0,
+    })],
+    ['metrics:success:2026-11-24', '42'],
+    ['subrate:203.0.113.4:123', '3'],
+    ['subcount:total', '1'],
+  ]);
+  const readKeys = [];
+  const kv = {
+    async list() {
+      return { keys: [...store.keys()].map((name) => ({ name })), list_complete: true };
+    },
+    async get(key) {
+      readKeys.push(key);
+      return store.get(key) ?? null;
+    },
+    async put(key, value) { store.set(key, value); },
+    async delete(key) { store.delete(key); },
+  };
+  let sent = 0;
+
+  const count = await sendReminders({
+    kv,
+    sendNotification: async () => { sent += 1; },
+    vapid: { publicKey: 'public', privateKey: 'private' },
+    now,
+  });
+
+  assert.equal(count, 1);
+  assert.equal(sent, 1);
+  assert.deepEqual(readKeys, [endpoint], '購読以外のキーは読まないこと');
+});

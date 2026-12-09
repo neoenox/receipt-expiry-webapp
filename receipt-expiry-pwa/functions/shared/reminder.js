@@ -27,6 +27,13 @@ function nextUnnotifiedExpiry(dates, today, notified) {
   return dates.filter((date) => date > today && !notified.has(date)).sort()[0] || null;
 }
 
+/** 購読以外の管理用キー（Cron の走査対象外）。 */
+function isBookkeepingKey(name) {
+  return name.startsWith('metrics:')
+    || name.startsWith('subrate:')
+    || name === 'subcount:total';
+}
+
 export function buildReminderBody(daysUntil) {
   if (!Number.isFinite(daysUntil)) return REMINDER_BODY;
   const days = Math.round(daysUntil);
@@ -50,6 +57,9 @@ export async function sendReminders({ kv, sendNotification, vapid, now = new Dat
   do {
     const page = await kv.list({ cursor, limit: listLimit });
     for (const { name } of page.keys) {
+      // 同じ KV に入っている管理用キー（metrics: / subrate: / subcount:total）は購読ではない。
+      // ブラックリスト方式にして、未知の購読キーを誤って除外しないようにする。
+      if (isBookkeepingKey(name)) continue;
       const raw = await kv.get(name);
       if (!raw) continue;
       let entry;
