@@ -1,8 +1,7 @@
 import { clientIp, json, readJsonWithLimit, requireSameOriginJson } from '../../shared/http.js';
+import { SUBSCRIPTION_RATE } from '../../shared/limits.js';
 
 const MAX_BODY_BYTES = 2048;
-const MAX_PER_HOUR = 10;
-const RATE_WINDOW_SECONDS = 3600;
 const SUB_COUNT_KEY = 'subcount:total';
 
 function validEndpoint(endpoint) {
@@ -50,13 +49,13 @@ export async function onRequestPost({ request, env }) {
     // Share the subscribe route's per-IP/hour bucket so unsubscribe cannot be
     // used as an unmetered way to manipulate the global subscription cap.
     const ip = clientIp(request);
-    const window = Math.floor(Date.now() / (RATE_WINDOW_SECONDS * 1000));
+    const window = Math.floor(Date.now() / (SUBSCRIPTION_RATE.windowSeconds * 1000));
     const rateKey = `subrate:${ip}:${window}`;
     const rateCount = Number(await kv.get(rateKey) || 0) + 1;
-    if (!Number.isFinite(rateCount) || rateCount > MAX_PER_HOUR) {
+    if (!Number.isFinite(rateCount) || rateCount > SUBSCRIPTION_RATE.perHour) {
       return json({ error: { code: 'RATE_LIMIT_EXCEEDED' } }, 429);
     }
-    await kv.put(rateKey, String(rateCount), { expirationTtl: RATE_WINDOW_SECONDS });
+    await kv.put(rateKey, String(rateCount), { expirationTtl: SUBSCRIPTION_RATE.windowSeconds });
 
     const existingRaw = await kv.get(endpoint);
     if (!matchesSubscription(existingRaw, endpoint)) {
