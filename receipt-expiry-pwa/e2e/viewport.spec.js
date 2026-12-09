@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetStorage } from './helpers.js';
+import { resetStorage, isoMonthDate } from './helpers.js';
 
 async function shellWidth(page, width) {
   await page.setViewportSize({ width, height: 800 });
@@ -41,7 +41,8 @@ test('calendar keeps a long item name within the viewport', async ({ page }) => 
 
   await page.click('#add-btn');
   await page.fill('#edit-name', '特濃牛乳 1000ml（Sep市陽向スーパー）');
-  await page.fill('#edit-expiry', '2026-12-02');
+  // カレンダー（当月表示）に載る日付にする。どの月にも 2 日は存在する。
+  await page.fill('#edit-expiry', isoMonthDate(0, 2));
   await page.click('#edit-form button[type="submit"]');
   await expect(page.locator('.item-card')).toHaveCount(1);
 
