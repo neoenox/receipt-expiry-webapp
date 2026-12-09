@@ -1,4 +1,5 @@
 import { newId } from './ids.js';
+import { createConsumption } from './history.js';
 
 const DB_NAME = 'ReceiptExpiryDB';
 const DB_VERSION = 6;
@@ -126,6 +127,55 @@ export function updateItem(item) {
 
 export function deleteItem(id) {
   return withStore('readwrite', (store) => { store.delete(id); });
+}
+
+/**
+ * 複数の食材を削除し、同じトランザクションで消費・廃棄履歴を残す。
+ * `food_items` の削除と `consumptionHistory` の追加が片方だけ成功することはなく、
+ * 1件でも書き込みに失敗するとトランザクション全体が abort されて在庫は消えない。
+ *
+ * reason は現状 'discarded' 固定（一括削除＝捨てた扱い）。将来 UI から
+ * 「食べた / 捨てた」を選べるようにするときは、この引数へ選択値を渡す。
+ *
+ * @returns {Promise<Array>} 追加した履歴エントリ（id はここで採番される）
+ */
+export function deleteItemsWithHistory(items, reason = 'discarded') {
+  const targets = (items || []).filter(Boolean);
+  if (targets.length === 0) return Promise.resolve([]);
+
+  // 履歴の生成を DB を開く前に済ませる。食材情報が不正なとき、在庫だけ消えるのを防ぐ。
+  let entries;
+  try {
+    entries = targets.map((item) => createConsumption(item, reason));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+
+  return initDB().then((db) => new Promise((resolve, reject) => {
+    let tx;
+    try {
+      tx = db.transaction([STORE.items, STORE.history], 'readwrite');
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    tx.oncomplete = () => resolve(entries);
+    tx.onerror = () => reject(tx.error || new Error('データベース処理に失敗しました。'));
+    tx.onabort = () => reject(tx.error || new Error('データベース処理が中止されました。'));
+    try {
+      const itemStore = tx.objectStore(STORE.items);
+      const historyStore = tx.objectStore(STORE.history);
+      for (const item of targets) itemStore.delete(item.id);
+      for (const entry of entries) historyStore.put(entry);
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        // abort済みでも元の原因を返す。
+      }
+      reject(error);
+    }
+  }));
 }
 
 /* ---------- オフライン解析キュー ---------- */
