@@ -72,8 +72,8 @@ test('consumption entries are validated and summarized for the current month', (
   assert.throws(() => createConsumption({ name: '牛乳' }, 'unknown'), /種別が不正/);
   const now = new Date(2026, 10, 15);
   const entries = [
-    createConsumption({ name: '牛乳' }, 'eaten'),
-    createConsumption({ name: 'パン' }, 'discarded'),
+    { ...createConsumption({ name: '牛乳' }, 'eaten'), consumedAt: new Date(2026, 10, 10).getTime() },
+    { ...createConsumption({ name: 'パン' }, 'discarded'), consumedAt: new Date(2026, 10, 12).getTime() },
     { ...createConsumption({ name: '古い' }, 'eaten'), consumedAt: new Date(2026, 9, 1).getTime() },
   ];
   assert.deepEqual(summarizeHistory(entries, now), { eaten: 1, discarded: 1, total: 2 });

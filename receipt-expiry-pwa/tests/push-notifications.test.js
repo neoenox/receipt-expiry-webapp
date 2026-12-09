@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { onRequestPost } from '../functions/api/push/subscribe.js';
+import { onRequestPost as onUnsubscribe } from '../functions/api/push/unsubscribe.js';
 import { sendReminders } from '../functions/shared/reminder.js';
 import { jstDate, shouldSendAtHour } from '../functions/shared/schedule.js';
 import { SUBSCRIPTION_RATE } from '../functions/shared/limits.js';
@@ -38,6 +39,18 @@ function makeSubscribeRequest(body, ip = '203.0.113.40') {
       'CF-Connecting-IP': ip,
     },
     body: JSON.stringify(body),
+  });
+}
+
+function makeUnsubscribeRequest(endpoint, ip = '203.0.113.40') {
+  return new Request(`${ORIGIN}/api/push/unsubscribe`, {
+    method: 'POST',
+    headers: {
+      Origin: ORIGIN,
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': ip,
+    },
+    body: JSON.stringify({ endpoint }),
   });
 }
 
@@ -84,6 +97,86 @@ test('resubscribe preserves a legacy notified expiry and selects the next date',
   const ratePut = kv.puts.find(({ key }) => key.startsWith('subrate:'));
   assert.ok(ratePut);
   assert.equal(ratePut.options?.expirationTtl, SUBSCRIPTION_RATE.windowSeconds);
+});
+
+test('unknown unsubscribe endpoint does not decrement the global count', async () => {
+  const store = new Map([['subcount:total', '7']]);
+  const kv = createKv(store);
+  const response = await onUnsubscribe({
+    request: makeUnsubscribeRequest('https://push.example.test/not-registered'),
+    env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(store.get('subcount:total'), '7');
+  assert.equal(store.has('https://push.example.test/not-registered'), false);
+});
+
+test('unsubscribe cannot delete reserved KV keys', async () => {
+  const store = new Map([['subcount:total', '7']]);
+  const kv = createKv(store);
+  const response = await onUnsubscribe({
+    request: makeUnsubscribeRequest('subcount:total'),
+    env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(store.get('subcount:total'), '7');
+});
+
+test('existing subscription is removed and its count decremented only once', async () => {
+  const endpoint = subscription().endpoint;
+  const store = new Map([
+    ['subcount:total', '1'],
+    [endpoint, JSON.stringify({ subscription: subscription(endpoint) })],
+  ]);
+  const kv = createKv(store);
+  const request = makeUnsubscribeRequest(endpoint);
+  const first = await onUnsubscribe({
+    request,
+    env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
+  });
+  assert.equal(first.status, 200);
+  assert.equal(store.has(endpoint), false);
+  assert.equal(store.get('subcount:total'), '0');
+
+  const second = await onUnsubscribe({
+    request: makeUnsubscribeRequest(endpoint),
+    env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
+  });
+  assert.equal(second.status, 200);
+  assert.equal(store.get('subcount:total'), '0');
+});
+
+test('unsubscribe shares the per-IP hourly subscription rate limit', async () => {
+  const kv = createKv(new Map([['subcount:total', '0']]));
+  for (let i = 0; i < 10; i += 1) {
+    const response = await onUnsubscribe({
+      request: makeUnsubscribeRequest(`https://push.example.test/missing-${i}`),
+      env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
+    });
+    assert.equal(response.status, 200);
+  }
+  const limited = await onUnsubscribe({
+    request: makeUnsubscribeRequest('https://push.example.test/missing-last'),
+    env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
+  });
+  assert.equal(limited.status, 429);
+  const ratePut = kv.puts.find(({ key }) => key.startsWith('subrate:'));
+  assert.ok(ratePut);
+  assert.equal(ratePut.options?.expirationTtl, 3600);
+});
+
+test('unsubscribe returns 503 when KV access fails', async () => {
+  const kv = {
+    async get() { throw new Error('KV unavailable'); },
+    async put() {},
+    async delete() {},
+  };
+  const response = await onUnsubscribe({
+    request: makeUnsubscribeRequest('https://push.example.test/sub'),
+    env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
+  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: { code: 'STORE_UNAVAILABLE' } });
 });
 
 test('notification worker processes KV cursor pages', async () => {
