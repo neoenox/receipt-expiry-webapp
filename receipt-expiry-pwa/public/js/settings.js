@@ -132,7 +132,10 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
   // 最後にサーバーが受け付けた購読内容。在庫更新のたびに POST しないためのキャッシュ。
   let lastPushFingerprint = null;
   // 同期中に届いたリクエストは 1 回だけやり直す（進行中の同期は最新内容を知らないため）。
+  // `force` はやり直しにも引き継ぐ。有効化直後の強制同期が進行中の同期に吸収されると、
+  // 410（購読消失）を取りに行かずにステータス表示だけ成功扱いになるため。
   let pushSyncPending = false;
+  let pushSyncPendingForce = false;
 
   function refreshNotifyStatus() {
     if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -482,6 +485,7 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
     }
     if (state.syncingPush) {
       pushSyncPending = true;
+      pushSyncPendingForce = pushSyncPendingForce || force === true;
       return;
     }
     state.syncingPush = true;
@@ -522,8 +526,11 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
       state.syncingPush = false;
       if (pushSyncPending) {
         pushSyncPending = false;
+        const forceNext = pushSyncPendingForce;
+        pushSyncPendingForce = false;
         // やり直しは内容比較に任せる。進行中の同期が最新内容を送っていたら POST しない。
-        void syncPushReminder();
+        // ただし force 付きの依頼（有効化直後など）は必ず送り直す。
+        void syncPushReminder({ force: forceNext });
       }
     }
   }
