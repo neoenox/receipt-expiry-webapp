@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetStorage } from './helpers.js';
+import { resetStorage, isoDaysFromToday } from './helpers.js';
 
 function parseRgb(value) {
   const match = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(value || '');
@@ -26,7 +26,8 @@ function contrast(foreground, background) {
 async function addItem(page) {
   await page.click('#add-btn');
   await page.fill('#edit-name', 'テスト牛乳');
-  await page.fill('#edit-expiry', '2026-12-20');
+  // バッジが「余裕あり（あとN日）」になる相対日付。実行日で意味が変わらない。
+  await page.fill('#edit-expiry', isoDaysFromToday(30));
   await page.click('#edit-form button[type="submit"]');
   await expect(page.locator('.item-card')).toHaveCount(1);
 }
