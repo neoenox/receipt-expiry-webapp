@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createQueuedAnalysis, nextAttempt, shouldDiscard, MAX_QUEUE_ATTEMPTS } from '../public/js/queue.js';
 import { createConsumption, summarizeHistory } from '../public/js/history.js';
 import { normalizeFoodName, createExpiryHint, buildHintMap } from '../public/js/learning.js';
-import { filterAndSortItems, annotateResultItems } from '../public/js/inventory.js';
+import { filterAndSortItems, annotateResultItems, mergeQuantity, MAX_QUANTITY_LENGTH } from '../public/js/inventory.js';
 import { buildShoppingSuggestions, buildCalendar, shiftMonth, cropRect, retryDelayMs } from '../public/js/features2.js';
 import { jstDate, shouldSendAtHour } from '../functions/shared/schedule.js';
 import { analyzePayloads } from '../public/js/analysisFlow.js';
@@ -122,6 +122,53 @@ test('result annotations mark duplicates and learned-expiry differences', () => 
   assert.equal(rows[2].selected, true);
 });
 
+test('quantity merge adds up matching units instead of concatenating', () => {
+  assert.equal(mergeQuantity('1本', '2本'), '3本');
+  assert.equal(mergeQuantity('2本', '1本'), '3本');
+  assert.equal(mergeQuantity('500ml', '250ml'), '750ml');
+  assert.equal(mergeQuantity('1.5kg', '0.5kg'), '2kg');
+  assert.equal(mergeQuantity('1パック', '2パック'), '3パック');
+  assert.equal(mergeQuantity('  1本  ', ' 2本 '), '3本');
+});
+
+test('quantity merge keeps the other side when one is empty', () => {
+  assert.equal(mergeQuantity('', '2本'), '2本');
+  assert.equal(mergeQuantity('1本', ''), '1本');
+  assert.equal(mergeQuantity('', ''), '');
+  assert.equal(mergeQuantity(undefined, undefined), '');
+  assert.equal(mergeQuantity(null, '3個'), '3個');
+  assert.equal(mergeQuantity('1本', '   '), '1本');
+});
+
+test('quantity merge appends once when units or formats cannot be added', () => {
+  assert.equal(mergeQuantity('1本', '2個'), '1本 + 2個');
+  assert.equal(mergeQuantity('適量', '2本'), '適量 + 2本');
+  assert.equal(mergeQuantity('1本', '適量'), '1本 + 適量');
+  assert.equal(mergeQuantity('適量', '適量'), '適量');
+});
+
+test('quantity merge never grows past the character cap', () => {
+  let quantity = '1本';
+  for (const incoming of ['2個', '3袋', '4枚', '5パック', '6ケース', '7箱', '8束', '9切れ']) {
+    quantity = mergeQuantity(quantity, incoming);
+    assert.ok(quantity.length <= MAX_QUANTITY_LENGTH, `length ${quantity.length}: ${quantity}`);
+  }
+  assert.ok(quantity.endsWith('…'));
+  // 切り詰めた後でも同じ内容は増殖しない。
+  const repeated = mergeQuantity(quantity, '8束');
+  assert.equal(repeated, quantity);
+});
+
+test('quantity merge repeated re-saves do not pile up the same value', () => {
+  let quantity = '1本 + 2個';
+  for (let i = 0; i < 5; i += 1) quantity = mergeQuantity(quantity, '2個');
+  assert.equal(quantity, '1本 + 2個');
+
+  const mixed = mergeQuantity('1本 + 2個', '3袋');
+  assert.equal(mixed, '1本 + 2個 + 3袋');
+  assert.equal(mergeQuantity(mixed, '3袋'), mixed);
+});
+
 test('image helpers detect format and step down quality', () => {
   assert.equal(dataUrlMime('data:image/webp;base64,AAAA'), 'image/webp');
   assert.equal(dataUrlMime('data:image/png;base64,AAAA'), 'image/png');
@@ -211,7 +258,7 @@ test('notification hour is evaluated in JST and catches up missed runs', () => {
 });
 
 
-test('reminder advances to the next expiry after notifying', async (t) => {
+test('reminder advances to the next expiry after notifying', async () => {
   const { sendReminders } = await import('../functions/shared/reminder.js');
   const store = new Map();
   const kv = {
@@ -232,7 +279,7 @@ test('reminder advances to the next expiry after notifying', async (t) => {
 
   const count = await sendReminders({
     kv,
-    sendNotification: async (sub, payload) => sent.push(JSON.parse(payload)),
+    sendNotification: async (_subscription, payload) => sent.push(JSON.parse(payload)),
     vapid: { publicKey: 'pub', privateKey: 'priv' },
     now,
   });

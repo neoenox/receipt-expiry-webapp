@@ -198,6 +198,8 @@ test('multiple items can be selected and deleted at once', async ({ page }) => {
   await expect(page.locator('#item-count')).toHaveText('1件');
   await expect(page.locator('.item-name')).toHaveText('卵');
   await expect(page.locator('#bulk-actions')).toBeHidden();
+  // 一括削除も履歴に残る（捨てた扱い）。
+  await expect(page.locator('#history-summary')).toContainText('捨てた 2件');
 });
 
 test('offline analysis is queued and retried after reconnection', async ({ page }) => {
@@ -511,7 +513,38 @@ test('selecting a duplicate result adds to the existing quantity', async ({ page
   await page.click('#result-save');
 
   await expect(page.locator('#item-count')).toHaveText('1件');
-  await expect(page.locator('.item-quantity')).toHaveText('2本 + 1本');
+  await expect(page.locator('.item-quantity')).toHaveText('3本');
+});
+
+test('multiple result rows that match the same stock sum into one value', async ({ page }) => {
+  await page.goto('/');
+  await resetStorage(page);
+  await addItem(page, '牛乳', '2026-12-01');
+  await page.click('.item-card-main');
+  await page.fill('#edit-quantity', '2本');
+  await page.click('#edit-form button[type="submit"]');
+
+  await page.route('**/api/analyze', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      purchaseDate: '2026-11-23',
+      items: [
+        { name: '牛乳', storage: 'fridge', expiryDate: '2026-12-01', quantity: '1本' },
+        { name: '牛乳', storage: 'fridge', expiryDate: '2026-12-01', quantity: '2本' },
+      ],
+    }),
+  }));
+
+  await page.setInputFiles('#gallery-input', ICON_PATH);
+  await page.click('#preview-confirm');
+  const rows = page.locator('#result-items .result-row');
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all()) await row.locator('.field-selected').check();
+  await page.click('#result-save');
+
+  await expect(page.locator('#item-count')).toHaveText('1件');
+  await expect(page.locator('.item-quantity')).toHaveText('5本');
 });
 
 test('shopping list suggestions come from consumed items', async ({ page }) => {

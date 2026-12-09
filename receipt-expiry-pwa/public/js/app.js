@@ -1,4 +1,4 @@
-import { initDB, addItemsBulk, getAllItemsSorted, updateItem, deleteItem, enqueueAnalysis, addConsumption, listConsumption, saveExpiryHint, listExpiryHints, addShoppingItems, listShoppingItems, deleteShoppingItem } from './db.js';
+import { initDB, addItemsBulk, getAllItemsSorted, updateItem, deleteItem, deleteItemsWithHistory, enqueueAnalysis, addConsumption, listConsumption, saveExpiryHint, listExpiryHints, addShoppingItems, listShoppingItems, deleteShoppingItem } from './db.js';
 import { processReceiptImage, renderPreviewCanvas, loadImageElement } from './imageProcessor.js';
 import { analyzeReceipt } from './apiClient.js';
 import { isValidDate, todayISO, defaultExpiryISO, daysUntilDate } from './dates.js';
@@ -6,7 +6,7 @@ import { newId } from './ids.js';
 import { createQueuedAnalysis } from './queue.js';
 import { createConsumption, summarizeHistory } from './history.js';
 import { createExpiryHint, buildHintMap, normalizeFoodName } from './learning.js';
-import { filterAndSortItems, annotateResultItems } from './inventory.js';
+import { filterAndSortItems, annotateResultItems, mergeQuantity } from './inventory.js';
 import { buildShoppingSuggestions } from './features2.js';
 import { createCalendarUI } from './calendarUI.js';
 import { analyzePayloads } from './analysisFlow.js';
@@ -137,10 +137,10 @@ const settings = createSettings({
 
 
 function statusFor(days) {
-  if (days < 0) return { className: 'badge-expired', label: `期限切れ (${Math.abs(days)}日超過)` };
-  if (days === 0) return { className: 'badge-warning', label: '今日まで' };
-  if (days <= 3) return { className: 'badge-warning', label: `あと${days}日` };
-  return { className: 'badge-safe', label: `あと${days}日` };
+  if (days < 0) return { className: 'badge-expired', urgency: 'expired', label: `期限切れ (${Math.abs(days)}日超過)` };
+  if (days === 0) return { className: 'badge-warning', urgency: 'soon', label: '今日まで' };
+  if (days <= 3) return { className: 'badge-warning', urgency: 'soon', label: `あと${days}日` };
+  return { className: 'badge-safe', urgency: 'safe', label: `あと${days}日` };
 }
 
 /* ---------- 共通UI ---------- */
@@ -216,8 +216,7 @@ function renderList() {
       const status = statusFor(days);
       badge.className = `badge ${status.className}`;
       badge.textContent = status.label;
-      card.dataset.urgency = status.className === 'badge-expired' ? 'expired'
-        : (status.className === 'badge-warning' ? 'soon' : 'safe');
+      card.dataset.urgency = status.urgency;
     }
 
     const expiry = card.querySelector('.item-expiry');
@@ -257,12 +256,22 @@ async function deleteSelectedItems() {
     showToast('削除する食材を選択してください。');
     return;
   }
-  if (!window.confirm(`選択した${ids.length}件の食材を削除します。よろしいですか？`)) return;
+  const stockById = new Map(state.items.map((item) => [item.id, item]));
+  // 在庫に無い ID（表示後に消えた等）は削除も履歴も作らない＝中途半端な記録を避ける。
+  const targets = ids.map((id) => stockById.get(id)).filter(Boolean);
+  if (!targets.length) {
+    showToast('削除する食材を選択してください。');
+    return;
+  }
+  // 一括削除は「捨てた」として記録する。選択式にするときはここで理由を受け取る。
+  const reason = 'discarded';
+  if (!window.confirm(`選択した${targets.length}件の食材を削除します。\n削除した食材は「捨てた」として記録されます。よろしいですか？`)) return;
   try {
-    for (const id of ids) await deleteItem(id);
+    await deleteItemsWithHistory(targets, reason);
     setSelectMode(false);
     await refreshItems();
-    showToast(`${ids.length}件の食材を削除しました。`);
+    await refreshHistorySummary();
+    showToast(`${targets.length}件の食材を削除し、「捨てた」として記録しました。`);
   } catch (error) {
     showToast(error.message || '削除に失敗しました。');
   }
@@ -479,7 +488,8 @@ function openResultModal(result) {
 async function saveResult() {
   const rows = Array.from(ui.resultItems.querySelectorAll('.result-row'));
   const items = [];
-  const quantityUpdates = [];
+  // 同じ在庫に複数行がマッチしても、加算が消えないよう ID 単位でまとめて最後に1回だけ保存する。
+  const mergedById = new Map();
   for (const [index, row] of rows.entries()) {
     if (!row.querySelector('.field-selected').checked) continue;
     const name = row.querySelector('.field-name').value.trim();
@@ -491,10 +501,9 @@ async function saveResult() {
     const quantity = row.querySelector('.field-quantity').value.trim();
     const matchedId = row.dataset.matchedId;
     if (matchedId) {
-      const existing = state.items.find((entry) => entry.id === matchedId);
+      const existing = mergedById.get(matchedId) || state.items.find((entry) => entry.id === matchedId);
       if (existing) {
-        const merged = quantity ? (existing.quantity ? `${existing.quantity} + ${quantity}` : quantity) : existing.quantity;
-        quantityUpdates.push({ ...existing, quantity: merged });
+        mergedById.set(matchedId, { ...existing, quantity: mergeQuantity(existing.quantity, quantity) });
         continue;
       }
     }
@@ -506,7 +515,7 @@ async function saveResult() {
       purchaseDate: state.resultPurchaseDate || todayISO(),
     });
   }
-  if (items.length === 0 && quantityUpdates.length === 0) {
+  if (items.length === 0 && mergedById.size === 0) {
     showToast('登録する食材がありません。');
     return;
   }
@@ -514,10 +523,10 @@ async function saveResult() {
   ui.resultSave.disabled = true;
   try {
     if (items.length) await addItemsBulk(items);
-    for (const updated of quantityUpdates) await updateItem(updated);
+    for (const updated of mergedById.values()) await updateItem(updated);
     closeModal(ui.resultModal);
     await refreshItems();
-    const total = items.length + quantityUpdates.length;
+    const total = items.length + mergedById.size;
     showToast(`${total}件の食材を登録しました。`);
   } catch (error) {
     showToast(error.message || '保存に失敗しました。');
