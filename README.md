@@ -47,18 +47,18 @@ npx wrangler@4 login
 | `/api/analyze`（BYOK） | 30回/分・200回/日 | **BYOK も制限対象**（共有キー枠のバイパス防止） |
 | `/api/validate-key` | 10回/分 | IP 単位 |
 
-* 参照先は Cloudflare では `RATE_LIMITER_DO`（Durable Object）→ `RATE_LIMIT_KV`、OCI / ローカルではプロセス内カウンタ。
-* **KV / DO 障害時は fail-closed**。`503 RATE_LIMIT_UNAVAILABLE` を返し、上限を素通りさせません（以前の「障害時は継続」から変更）。
-* 日次バケットの境界は **Asia/Tokyo**（JST 翌日 00:00 に失効）。UTC 境界だと日次枠が 09:00 JST に切り替わってしまいます。
-* KV は原子的インクリメントを持たないため KV 経路は best-effort（同時リクエストで過小カウントになり得る）。厳密にしたい場合は `ratelimit-worker/` の Durable Object を使います。
-* `wrangler.toml` の KV namespace は `receipt-expiry-rate-limit`（バインディング `RATE_LIMIT_KV`）。
+- 参照先は Cloudflare では `RATE_LIMITER_DO`（Durable Object）→ `RATE_LIMIT_KV`、OCI / ローカルではプロセス内カウンタ。
+- **KV / DO 障害時は fail-closed**。`503 RATE_LIMIT_UNAVAILABLE` を返し、上限を素通りさせません（以前の「障害時は継続」から変更）。
+- 日次バケットの境界は **Asia/Tokyo**（JST 翌日 00:00 に失効）。UTC 境界だと日次枠が 09:00 JST に切り替わってしまいます。
+- KV は原子的インクリメントを持たないため KV 経路は best-effort（同時リクエストで過小カウントになり得る）。厳密にしたい場合は `ratelimit-worker/` の Durable Object を使います。
+- `wrangler.toml` の KV namespace は `receipt-expiry-rate-limit`（バインディング `RATE_LIMIT_KV`）。
 
 
 ## 通知（Web Push）の運用
 
-* 送信は `functions/notify.js`（Cron Worker、`wrangler.notify.toml`）。**Cron は毎時 `0 * * * *`** です。実際に送るかは `functions/shared/schedule.js` の `shouldSendAtHour()` が JST の設定時刻で判定し、同日未送信なら catch-up します。
-* 購読以外の管理キー（`metrics:` / `subrate:` / `subcount:total`）は走査しません（`functions/shared/reminder.js`）。
-* OCI のみで運用する場合は `REMINDERS_ENABLED=1` で `oci/server.js` 内のタイマー（60 秒間隔）を有効にします。Cloudflare Cron と併用すると二重送信になるため、既定は無効です。
+- 送信は `functions/notify.js`（Cron Worker、`wrangler.notify.toml`）。**Cron は毎時 `0 * * * *`** です。実際に送るかは `functions/shared/schedule.js` の `shouldSendAtHour()` が JST の設定時刻で判定し、同日未送信なら catch-up します。
+- 購読以外の管理キー（`metrics:` / `subrate:` / `subcount:total`）は走査しません（`functions/shared/reminder.js`）。
+- OCI のみで運用する場合は `REMINDERS_ENABLED=1` で `oci/server.js` 内のタイマー（60 秒間隔）を有効にします。Cloudflare Cron と併用すると二重送信になるため、既定は無効です。
 
 
 ## セキュリティヘッダ（`SECURITY_HEADERS`）
@@ -71,17 +71,17 @@ npx wrangler@4 login
 | OCI nginx | `oci/nginx.conf` の `add_header` |
 | OCI Node（nginx なし） | `oci/security-headers.js`（`SECURITY_HEADERS=1` のときのみ） |
 
-* 付与するのは `X-Content-Type-Options` / `Referrer-Policy` / `X-Frame-Options` / `Permissions-Policy` / `Content-Security-Policy`。
-* CSP は `default-src 'self'` を既定とし、AdSense の配信元だけを allowlist しています。Google が公式サポートするのは nonce ベースの strict CSP のみで、静的ホスティングでは nonce を発行できないため allowlist 方式です。広告が出なくてもアプリ本体は動作します。
-* `SECURITY_HEADERS=1 node oci/server.js` で E2E（`playwright.config.js`）と同じヘッダを再現できます。ディレクティブの根拠は `oci/security-headers.js` のコメントを参照。
+- 付与するのは `X-Content-Type-Options` / `Referrer-Policy` / `X-Frame-Options` / `Permissions-Policy` / `Content-Security-Policy`。
+- CSP は `default-src 'self'` を既定とし、AdSense の配信元だけを allowlist しています。Google が公式サポートするのは nonce ベースの strict CSP のみで、静的ホスティングでは nonce を発行できないため allowlist 方式です。広告が出なくてもアプリ本体は動作します。
+- `SECURITY_HEADERS=1 node oci/server.js` で E2E（`playwright.config.js`）と同じヘッダを再現できます。ディレクティブの根拠は `oci/security-headers.js` のコメントを参照。
 
 
 ## OCI の単一プロセス前提
 
 `oci/kv-adapter.js` は **1 プロセスのみ**を前提としたローカル永続 KV（`$DATA_DIR/store.json`）です。同じ `DATA_DIR` を複数プロセスで共有すると最後の書き込みが勝ち、レート制限カウンタや購読が欠落します。
 
-* ロックファイルによる多重起動検知は入れていません。クラッシュで残ったロックが次回起動を永久に失敗させること、PID 再利用や NFS 越しでは検知にならないこと、E2E がプロセスごとにアダプタを生成することが理由です（詳細は `oci/kv-adapter.js` のコメント）。
-* systemd の `oci/receipt-expiry.service` を単一インスタンスで動かしてください。水平分割する場合は Cloudflare KV / Durable Object など外部の強整合ストアへ置き換えてください。
+- ロックファイルによる多重起動検知は入れていません。クラッシュで残ったロックが次回起動を永久に失敗させること、PID 再利用や NFS 越しでは検知にならないこと、E2E がプロセスごとにアダプタを生成することが理由です（詳細は `oci/kv-adapter.js` のコメント）。
+- systemd の `oci/receipt-expiry.service` を単一インスタンスで動かしてください。水平分割する場合は Cloudflare KV / Durable Object など外部の強整合ストアへ置き換えてください。
 
 
 ## ブランチ保護
@@ -149,7 +149,7 @@ node --test tests/*.js   # 単体・結合（npm 依存なし）
 npx playwright test      # E2E（mobile / desktop の 2 プロジェクト）
 ```
 
-執筆時点の実数: 単体 145 件、E2E 29 ケース × 2 プロジェクト = 58 実行。ケースを増減したら `tests/*.js` / `e2e/*.spec.js` を数えて更新してください。
+執筆時点の実数: 単体 149 件、E2E 29 ケース × 2 プロジェクト = 58 実行。ケースを増減したら `tests/*.js` / `e2e/*.spec.js` を数えて更新してください。`tests/doc-consistency.test.js` は設計書の定数記述がコードとずれると失敗します。
 
 
 ## マネタイズ
