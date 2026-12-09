@@ -1,4 +1,4 @@
-import { getAllItems, listConsumption, listExpiryHints, importItems, importConsumption, importExpiryHints, clearAllData, listShoppingItems, addShoppingItems } from './db.js';
+import { getAllItems, listConsumption, listExpiryHints, importItems, importConsumption, importExpiryHints, replaceAllData, listShoppingItems, addShoppingItems } from './db.js';
 import {
   serializeBackup,
   parseBackup,
@@ -463,15 +463,16 @@ export function createSettings({ ui, state, byId, showToast, openModal, todayISO
         const message = `既存の在庫${currentItems.length}件・履歴・期限の記憶・買い物・保存済みのレシートをすべて削除し、
 バックアップの内容（${incoming}）で置き換えます。よろしいですか？`;
         if (!window.confirm(message)) return;
-        await clearAllData();
-      } else if (!window.confirm(`バックアップの内容（${incoming}）を既存データに追加・上書きします。よろしいですか？`)) {
-        return;
+        await replaceAllData(data);
+      } else {
+        if (!window.confirm(`バックアップの内容（${incoming}）を既存データに追加・上書きします。よろしいですか？`)) {
+          return;
+        }
+        await importItems(data.items);
+        await importConsumption(data.history);
+        await importExpiryHints(data.hints);
+        await addShoppingItems(data.shopping);
       }
-      await importItems(data.items);
-      await importConsumption(data.history);
-      await importExpiryHints(data.hints);
-
-      await addShoppingItems(data.shopping);
       try {
         localStorage.setItem(THEME_STORAGE_KEY, data.settings.theme);
         localStorage.setItem(NOTIFY_HOUR_KEY, String(data.settings.notifyHour));

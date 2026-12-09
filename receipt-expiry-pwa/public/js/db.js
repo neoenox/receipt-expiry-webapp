@@ -189,6 +189,48 @@ export function importExpiryHints(hints) {
 }
 
 
+/**
+ * バックアップ置換を全ストア1トランザクションで実行する。
+ * 途中でrequestが失敗・abortした場合は、既存データも含めて全変更がrollbackされる。
+ */
+export function replaceAllData({ items, history, hints, shopping }) {
+  const collections = { items, history, hints, shopping };
+  for (const [name, value] of Object.entries(collections)) {
+    if (!Array.isArray(value)) {
+      return Promise.reject(new TypeError(`バックアップの${name}が配列ではありません。`));
+    }
+  }
+
+  const stores = Object.values(STORE);
+  return initDB().then((db) => new Promise((resolve, reject) => {
+    let tx;
+    try {
+      tx = db.transaction(stores, 'readwrite');
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('データベース処理に失敗しました。'));
+    tx.onabort = () => reject(tx.error || new Error('データベース処理が中止されました。'));
+    try {
+      for (const name of stores) tx.objectStore(name).clear();
+      for (const item of items) tx.objectStore(STORE.items).put(item);
+      for (const entry of history) tx.objectStore(STORE.history).put(entry);
+      for (const hint of hints) tx.objectStore(STORE.hints).put(hint);
+      for (const item of shopping) tx.objectStore(STORE.shopping).put(item);
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        // abort済みでも元の原因を返す。
+      }
+      reject(error);
+    }
+  }));
+}
+
+
 /** 全ストアを1トランザクションで空にする（途中終了で中途半端な状態にならない）。 */
 export function clearAllData() {
   const stores = Object.values(STORE);

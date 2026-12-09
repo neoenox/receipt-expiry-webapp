@@ -72,6 +72,96 @@ test('inventory add, search, sort, consume, and backup round-trip', async ({ pag
 });
 
 
+test('backup replacement commits all stores together and clears the analysis queue', async ({ page }) => {
+  await page.goto('/');
+  await resetStorage(page);
+  const result = await page.evaluate(async () => {
+    const db = await import('/js/db.js');
+    await db.importItems([{ id: 'old-item', name: '旧データ' }]);
+    await db.addConsumption({ id: 'old-history', consumedAt: Date.now(), name: '旧履歴' });
+    await db.saveExpiryHint({ name: '旧ヒント', days: 4 });
+    await db.addShoppingItems([{ id: 'old-shopping', name: '旧買い物' }]);
+    await db.enqueueAnalysis({ id: 'old-queue', image: 'old' });
+
+    await db.replaceAllData({
+      items: [{ id: 'new-item', name: '新データ' }],
+      history: [{ id: 'new-history', consumedAt: Date.now(), name: '新履歴' }],
+      hints: [{ name: '新ヒント', days: 8 }],
+      shopping: [{ id: 'new-shopping', name: '新買い物' }],
+    });
+
+    return {
+      items: await db.getAllItems(),
+      history: await db.listConsumption(),
+      hints: await db.listExpiryHints(),
+      shopping: await db.listShoppingItems(),
+      queue: await db.listQueuedAnalyses(),
+    };
+  });
+  expect(result.items.map((item) => item.id)).toEqual(['new-item']);
+  expect(result.history.map((item) => item.id)).toEqual(['new-history']);
+  expect(result.hints.map((item) => item.name)).toEqual(['新ヒント']);
+  expect(result.shopping.map((item) => item.id)).toEqual(['new-shopping']);
+  expect(result.queue).toEqual([]);
+});
+
+test('failed backup replacement rolls back every store and preserves the previous data', async ({ page }) => {
+  await page.goto('/');
+  await resetStorage(page);
+  const failureName = await page.evaluate(async () => {
+    const db = await import('/js/db.js');
+    await db.importItems([{ id: 'old-item', name: '旧データ' }]);
+    await db.addConsumption({ id: 'old-history', consumedAt: Date.now(), name: '旧履歴' });
+    await db.saveExpiryHint({ name: '旧ヒント', days: 4 });
+    await db.addShoppingItems([{ id: 'old-shopping', name: '旧買い物' }]);
+    await db.enqueueAnalysis({ id: 'old-queue', image: 'old' });
+
+    const originalPut = IDBObjectStore.prototype.put;
+    Object.defineProperty(IDBObjectStore.prototype, 'put', {
+      configurable: true,
+      value(value, ...args) {
+        if (this.name === 'consumptionHistory' && value?.id === 'fail-history') {
+          throw new DOMException('Injected quota failure', 'QuotaExceededError');
+        }
+        return originalPut.call(this, value, ...args);
+      },
+    });
+    try {
+      await db.replaceAllData({
+        items: [{ id: 'new-item', name: '新データ' }],
+        history: [{ id: 'fail-history', consumedAt: Date.now(), name: '失敗履歴' }],
+        hints: [{ name: '新ヒント', days: 8 }],
+        shopping: [{ id: 'new-shopping', name: '新買い物' }],
+      });
+      return 'unexpected-success';
+    } catch (error) {
+      return error.name;
+    } finally {
+      Object.defineProperty(IDBObjectStore.prototype, 'put', {
+        configurable: true,
+        value: originalPut,
+      });
+    }
+  });
+  expect(failureName).toBe('QuotaExceededError');
+
+  const preserved = await page.evaluate(async () => {
+    const db = await import('/js/db.js');
+    return {
+      items: await db.getAllItems(),
+      history: await db.listConsumption(),
+      hints: await db.listExpiryHints(),
+      shopping: await db.listShoppingItems(),
+      queue: await db.listQueuedAnalyses(),
+    };
+  });
+  expect(preserved.items.map((item) => item.id)).toEqual(['old-item']);
+  expect(preserved.history.map((item) => item.id)).toEqual(['old-history']);
+  expect(preserved.hints.map((item) => item.name)).toEqual(['旧ヒント']);
+  expect(preserved.shopping.map((item) => item.id)).toEqual(['old-shopping']);
+  expect(preserved.queue.map((item) => item.id)).toEqual(['old-queue']);
+});
+
 test('stale backup reminder appears and clears after exporting', async ({ page }) => {
   await page.goto('/');
   await resetStorage(page);
