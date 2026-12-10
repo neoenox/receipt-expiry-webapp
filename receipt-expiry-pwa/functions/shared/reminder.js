@@ -24,6 +24,16 @@ function daysUntilDate(date, today) {
   return date ? Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000) : null;
 }
 
+/**
+ * 今日(JST)から見た期限までの残日数。
+ *
+ * 保存済みの `daysUntil` は購読登録時点のスナップショットで、期限が近づいても
+ * 送信時に更新されない。通知文面の根拠には必ずこちら（送信時点の日付と期限）を使う。
+ */
+export function daysBetween(today, nextExpiry) {
+  return daysUntilDate(nextExpiry, today);
+}
+
 function nextUnnotifiedExpiry(dates, today, notified) {
   return dates.filter((date) => date > today && !notified.has(date)).sort()[0] || null;
 }
@@ -93,10 +103,12 @@ export async function sendReminders({ kv, sendNotification, vapid, now = new Dat
       const notifiedDate = entry.notifiedAt ? jstDate(new Date(entry.notifiedAt)) : null;
       if (!shouldSendAtHour(entry, now, notifiedDate)) continue;
 
+      // 期限日当日に送るので、残日数は保存値ではなく送信時点の日付から引き直す（#132）。
+      const daysLeft = daysBetween(today, entry.nextExpiry);
       try {
         await sendNotification(
           entry.subscription,
-          JSON.stringify({ title: REMINDER_TITLE, body: buildReminderBody(entry.daysUntil), url: '/' })
+          JSON.stringify({ title: REMINDER_TITLE, body: buildReminderBody(daysLeft), url: '/' })
         );
         notified.add(entry.nextExpiry);
         const next = nextUnnotifiedExpiry(expiryDates, today, notified);

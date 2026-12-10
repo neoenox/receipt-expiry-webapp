@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { onRequestPost } from '../functions/api/push/subscribe.js';
 import { onRequestPost as onUnsubscribe } from '../functions/api/push/unsubscribe.js';
-import { sendReminders } from '../functions/shared/reminder.js';
+import { buildReminderBody, daysBetween, sendReminders } from '../functions/shared/reminder.js';
 import { jstDate, shouldSendAtHour } from '../functions/shared/schedule.js';
 import { SUBSCRIPTION_RATE } from '../functions/shared/limits.js';
 
@@ -282,6 +282,82 @@ test('scheduled-hour retry is suppressed for an expiry already notified today', 
   const today = jstDate(now);
   assert.equal(shouldSendAtHour({ notifyHour: 6 }, now, today), false);
   assert.equal(shouldSendAtHour({ notifyHour: 6 }, now, null), true);
+});
+
+test('文面は保存済み daysUntil ではなく送信時点の残日数から作る', async () => {
+  const now = new Date('2026-11-23T21:00:00Z'); // JST 06:00, 2026-11-24
+  const today = jstDate(now);
+  // 10 日後に期限が来る状態で登録し、その間再計算されなかった購読を再現する。
+  const store = new Map([['sub1', JSON.stringify({
+    subscription: subscription(),
+    nextExpiry: today,
+    expiryDates: [today],
+    notifyHour: 6,
+    daysUntil: 10,
+  })]]);
+  const sent = [];
+
+  const count = await sendReminders({
+    kv: createKv(store),
+    sendNotification: async (sub, payload) => sent.push(JSON.parse(payload)),
+    vapid: { publicKey: 'public', privateKey: 'private' },
+    now,
+  });
+
+  assert.equal(count, 1);
+  assert.equal(sent.length, 1);
+  assert.equal(
+    sent[0].body,
+    '本日が賞味期限の食材があります。アプリを開いて確認してください。',
+  );
+  assert.ok(!sent[0].body.includes('あと10日'), '保存済み daysUntil を文面の根拠にしないこと');
+});
+
+test('残日数は今日と期限から引き直す（前日は明日・当日は本日）', () => {
+  const today = '2026-11-24';
+  assert.equal(
+    buildReminderBody(daysBetween(today, addDays(today, 1))),
+    '明日が賞味期限の食材があります。アプリを開いて確認してください。',
+  );
+  assert.equal(
+    buildReminderBody(daysBetween(today, today)),
+    '本日が賞味期限の食材があります。アプリを開いて確認してください。',
+  );
+  assert.equal(
+    buildReminderBody(daysBetween(today, addDays(today, 10))),
+    '最も近い賞味期限まであと10日です。アプリを開いて確認してください。',
+  );
+});
+
+test('送信後は次回の期限に対する daysUntil を保存する', async () => {
+  const now = new Date('2026-11-23T21:00:00Z'); // JST 06:00, 2026-11-24
+  const today = jstDate(now);
+  const next = addDays(today, 1);
+  const store = new Map([['sub1', JSON.stringify({
+    subscription: subscription(),
+    nextExpiry: today,
+    expiryDates: [today, next],
+    notifyHour: 6,
+    daysUntil: 10,
+  })]]);
+  const sent = [];
+
+  const count = await sendReminders({
+    kv: createKv(store),
+    sendNotification: async (sub, payload) => sent.push(JSON.parse(payload)),
+    vapid: { publicKey: 'public', privateKey: 'private' },
+    now,
+  });
+
+  assert.equal(count, 1);
+  assert.equal(
+    sent[0].body,
+    '本日が賞味期限の食材があります。アプリを開いて確認してください。',
+  );
+  const updated = JSON.parse(store.get('sub1'));
+  assert.equal(updated.nextExpiry, next);
+  assert.equal(updated.daysUntil, 1, '次回の期限に対する残日数を保存すること');
+  assert.deepEqual(updated.notifiedExpiryDates, [today]);
 });
 
 test('reminders only read subscription keys and skip bookkeeping entries', async () => {
