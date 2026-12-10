@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 /**
  * 一括削除が「在庫削除 + 履歴追加」を1トランザクションで行うことを検証する。
@@ -200,4 +201,47 @@ test('an empty selection resolves without touching the database', async () => {
   await importItems([item('empty-target', '空選択の食材')]);
   assert.deepEqual(await deleteItemsWithHistory([], 'discarded'), []);
   assert.equal((await namesInStock()).includes('空選択の食材'), true);
+});
+
+/* ---------- 個別（1件）の「食べた／捨てた」 ---------- */
+
+test('a single item consume deletes the item and records history together', async () => {
+  const target = item('single-eaten', '個別牛乳');
+  await importItems([target, item('single-keep', '個別残す')]);
+
+  const entries = await deleteItemsWithHistory([target], 'eaten');
+
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].reason, 'eaten');
+
+  const stock = await namesInStock();
+  assert.equal(stock.includes('個別牛乳'), false);
+  assert.equal(stock.includes('個別残す'), true);
+
+  const history = (await listConsumption()).filter((entry) => entry.name === '個別牛乳');
+  assert.equal(history.length, 1);
+  assert.equal(history[0].reason, 'eaten');
+  assert.equal(history[0].id, entries[0].id);
+  assert.ok(history[0].consumedAt > 0);
+});
+
+test('a failing history write keeps a single item in stock and adds no history', async () => {
+  await importItems([item('single-fail', FAILING_NAME)]);
+
+  await assert.rejects(() => deleteItemsWithHistory([item('single-fail', FAILING_NAME)], 'eaten'), /write failed/);
+
+  assert.equal((await namesInStock()).includes(FAILING_NAME), true);
+  assert.equal((await listConsumption()).filter((entry) => entry.name === FAILING_NAME).length, 0);
+});
+
+test('the individual consume flow uses the single-transaction delete', () => {
+  const source = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('async function finishConsume');
+  assert.ok(start >= 0, 'finishConsume が見つからない');
+  const body = source.slice(start, source.indexOf('\n}', start));
+
+  assert.match(body, /await deleteItemsWithHistory\(\[item\], reason\)/);
+  // 別トランザクションの組み合わせに戻ると、履歴だけ残って在庫が残る。
+  assert.doesNotMatch(body, /await addConsumption\(/);
+  assert.doesNotMatch(body, /await deleteItem\(/);
 });
