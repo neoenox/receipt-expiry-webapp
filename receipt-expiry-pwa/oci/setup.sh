@@ -52,6 +52,9 @@ escape_env() {
   printf 'GEMINI_API_KEY="%s"\n' "$(escape_env "$API_KEY")"
   printf 'VAPID_PUBLIC_KEY="%s"\n' "$(escape_env "$VAPID_PUBLIC_KEY")"
   printf 'VAPID_PRIVATE_KEY="%s"\n' "$(escape_env "$VAPID_PRIVATE_KEY")"
+  # VAPID の subject。未設定でも 'mailto:admin@localhost' にフォールバックするが、
+  # プッシュサービス側の連絡先として意味があるのでドメインの管理者アドレスを書く。
+  printf 'VAPID_SUBJECT="mailto:%s"\n' "$(escape_env "$EMAIL")"
   printf 'DATA_DIR=/var/lib/receipt-expiry\n'
   printf 'PUBLIC_ORIGIN="https://%s"\n' "$DOMAIN"
   printf '# リマインダ送信は OCI 側と Cloudflare Cron 側のどちらか片方だけを有効にする。\n'

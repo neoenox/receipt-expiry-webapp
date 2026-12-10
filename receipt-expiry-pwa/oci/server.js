@@ -10,6 +10,7 @@ import { onRequestPost as onMetrics } from '../functions/api/metrics.js';
 import { onRequestPost as onPushSubscribe } from '../functions/api/push/subscribe.js';
 import { onRequestPost as onPushUnsubscribe } from '../functions/api/push/unsubscribe.js';
 import { onRequestGet as onPushConfig } from '../functions/api/push/config.js';
+import { onRequestPost as onPushTest } from '../functions/api/push/test.js';
 import { createKvAdapter } from './kv-adapter.js';
 import { SECURITY_HEADERS } from './security-headers.js';
 import { sendReminders } from '../functions/shared/reminder.js';
@@ -51,6 +52,9 @@ function apiEnv() {
     // Origin 判定は環境変数のみを信用する（Host ヘッダは偽装可能）。
     PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN || '',
     VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY || '',
+    // 秘密鍵はハンドラへ渡すだけで、ログにもレスポンスにも出さない。
+    VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || '',
+    VAPID_SUBJECT: process.env.VAPID_SUBJECT || '',
     RATE_LIMIT_KV: KV,
     PUSH_KV: KV,
     SUPPORT_URL: process.env.SUPPORT_URL,
@@ -153,6 +157,7 @@ async function handleRequest(req, res) {
     '/api/metrics': onMetrics,
     '/api/push/subscribe': onPushSubscribe,
     '/api/push/unsubscribe': onPushUnsubscribe,
+    '/api/push/test': onPushTest,
   };
   if (postRoutes[url.pathname] && req.method === 'POST') {
     const maxBytes = url.pathname === '/api/analyze' ? MAX_ANALYZE_BODY_BYTES : MAX_BODY_BYTES;
