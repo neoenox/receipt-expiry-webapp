@@ -103,13 +103,13 @@ test('validate-key fails closed when rate-limit KV is unavailable', async (t) =>
 
 test('subscribe initializes total from a full KV scan and excludes metrics and rate keys', async () => {
   const SUBSCRIPTION = {
-    subscription: { endpoint: 'https://example.test/new', keys: { p256dh: 'AAA', auth: 'BBB' } },
+    subscription: { endpoint: 'https://fcm.googleapis.com/new', keys: { p256dh: 'AAA', auth: 'BBB' } },
     nextExpiry: null,
   };
   const makeKv = (subscriptionCount) => {
     const store = new Map();
     for (let i = 0; i < subscriptionCount; i += 1) {
-      store.set(`https://example.test/sub-${i}`, '{}');
+      store.set(`https://fcm.googleapis.com/sub-${i}`, '{}');
     }
     store.set('metrics:success:2026-11-24', '12345');
     store.set('subrate:203.0.113.90:123', '9');
@@ -152,11 +152,11 @@ test('subscribe initializes total from a full KV scan and excludes metrics and r
 
 test('subscribe persists the scanned total so later requests skip the full scan', async () => {
   const subscription = {
-    subscription: { endpoint: 'https://example.test/persisted', keys: { p256dh: 'AAA', auth: 'BBB' } },
+    subscription: { endpoint: 'https://fcm.googleapis.com/persisted', keys: { p256dh: 'AAA', auth: 'BBB' } },
     nextExpiry: null,
   };
   const store = new Map();
-  for (let i = 0; i < 12; i += 1) store.set(`https://example.test/sub-${i}`, '{}');
+  for (let i = 0; i < 12; i += 1) store.set(`https://fcm.googleapis.com/sub-${i}`, '{}');
   let listCalls = 0;
   const kv = {
     async get(key) { return store.get(key) ?? null; },
@@ -181,13 +181,13 @@ test('subscribe persists the scanned total so later requests skip the full scan'
     env: { PUSH_KV: kv },
   });
 
-  const first = await send('https://example.test/new-1', '203.0.113.94');
+  const first = await send('https://fcm.googleapis.com/new-1', '203.0.113.94');
   assert.equal(first.status, 200);
   assert.equal(store.get('subcount:total'), '13', '走査した件数が保存されること');
   assert.ok(listCalls > 0, '初回は走査が発生すること');
 
   const callsAfterFirst = listCalls;
-  const second = await send('https://example.test/new-2', '203.0.113.95');
+  const second = await send('https://fcm.googleapis.com/new-2', '203.0.113.95');
   assert.equal(second.status, 200);
   assert.equal(listCalls, callsAfterFirst, '2回目は KV 全走査をしないこと');
 });

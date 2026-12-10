@@ -28,6 +28,7 @@ VAPID_PUBLIC_KEY = "BBH70Vd1epc-FBv8gqa8ZrwgLMcXqJMq4eTHzloq7NW_9oBkqriptpJ100zU
 SUPPORT_URL = "https://github.com/sponsors/neoenox"
 ADSENSE_CLIENT_ID = "ca-pub-2249200824903407"
 ADSENSE_SLOT_ID = ""
+PUSH_ENDPOINT_ALLOWLIST = ""
 
 [env.production]
 
@@ -45,6 +46,7 @@ VAPID_PUBLIC_KEY = "BBH70Vd1epc-FBv8gqa8ZrwgLMcXqJMq4eTHzloq7NW_9oBkqriptpJ100zU
 SUPPORT_URL = "https://github.com/sponsors/neoenox"
 ADSENSE_CLIENT_ID = "ca-pub-2249200824903407"
 ADSENSE_SLOT_ID = ""
+PUSH_ENDPOINT_ALLOWLIST = ""
 
 [[env.production.durable_objects.bindings]]
 name = "RATE_LIMITER_DO"

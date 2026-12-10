@@ -1,6 +1,6 @@
 import { clientIp, errorResponse, json, readJsonWithLimit, requireSameOriginJson } from '../../shared/http.js';
 import { REMINDER_TITLE, buildReminderBody } from '../../shared/reminder.js';
-import { sendNotification } from '../../shared/webpush.js';
+import { isAllowedPushEndpoint, parsePushAllowlist, sendNotification } from '../../shared/webpush.js';
 
 /**
  * テスト通知の送信 API。
@@ -17,14 +17,9 @@ const RATE_KEY_PREFIX = 'subrate:test:';
 // KV が使えない環境（ローカル実行・KV 未バインド時）向けのプロセス内フォールバック。
 const localHits = new Map();
 
-function validEndpoint(endpoint) {
-  if (!endpoint || endpoint.length > 1000) return false;
-  try {
-    const url = new URL(endpoint);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && Boolean(url.hostname);
-  } catch {
-    return false;
-  }
+// 送信先として許可してよい endpoint か（SSRF 対策）。既定の Push Service + 環境変数の追加分。
+function validEndpoint(endpoint, extraHosts) {
+  return isAllowedPushEndpoint(endpoint, extraHosts);
 }
 
 /** base64url の鍵として読める形かだけを検証する（長さの厳密判定は暗号化側で行う）。 */
@@ -36,12 +31,12 @@ function validKey(value) {
 }
 
 /** body から購読を取り出す。壊れていれば null。 */
-function readSubscription(body) {
+function readSubscription(body, extraHosts) {
   const subscription = body?.subscription;
   const endpoint = typeof subscription?.endpoint === 'string' ? subscription.endpoint : '';
   const p256dh = typeof subscription?.keys?.p256dh === 'string' ? subscription.keys.p256dh : '';
   const auth = typeof subscription?.keys?.auth === 'string' ? subscription.keys.auth : '';
-  if (!validEndpoint(endpoint) || !validKey(p256dh) || !validKey(auth)) return null;
+  if (!validEndpoint(endpoint, extraHosts) || !validKey(p256dh) || !validKey(auth)) return null;
   return { endpoint, keys: { p256dh, auth } };
 }
 
@@ -102,7 +97,8 @@ export async function onRequestPost({ request, env }) {
     return errorResponse(400, 'INVALID_REQUEST', 'リクエストが正しくありません。');
   }
 
-  const subscription = readSubscription(parsed.body);
+  const allowedHosts = parsePushAllowlist(env?.PUSH_ENDPOINT_ALLOWLIST);
+  const subscription = readSubscription(parsed.body, allowedHosts);
   if (!subscription) {
     return errorResponse(400, 'INVALID_SUBSCRIPTION', '通知の購読情報が正しくありません。');
   }
@@ -131,6 +127,7 @@ export async function onRequestPost({ request, env }) {
       publicKey,
       privateKey,
       subject: env?.VAPID_SUBJECT || 'mailto:admin@localhost',
+      allowedHosts,
     });
   } catch (error) {
     const status = Number(error?.statusCode);

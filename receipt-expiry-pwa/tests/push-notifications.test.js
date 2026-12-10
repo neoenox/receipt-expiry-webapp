@@ -54,7 +54,7 @@ function makeUnsubscribeRequest(endpoint, ip = '203.0.113.40') {
   });
 }
 
-function subscription(endpoint = 'https://push.example.test/sub') {
+function subscription(endpoint = 'https://fcm.googleapis.com/sub') {
   return {
     endpoint,
     keys: { p256dh: 'p256dh-test', auth: 'auth-test' },
@@ -103,12 +103,12 @@ test('unknown unsubscribe endpoint does not decrement the global count', async (
   const store = new Map([['subcount:total', '7']]);
   const kv = createKv(store);
   const response = await onUnsubscribe({
-    request: makeUnsubscribeRequest('https://push.example.test/not-registered'),
+    request: makeUnsubscribeRequest('https://fcm.googleapis.com/not-registered'),
     env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
   });
   assert.equal(response.status, 200);
   assert.equal(store.get('subcount:total'), '7');
-  assert.equal(store.has('https://push.example.test/not-registered'), false);
+  assert.equal(store.has('https://fcm.googleapis.com/not-registered'), false);
 });
 
 test('unsubscribe cannot delete reserved KV keys', async () => {
@@ -150,13 +150,13 @@ test('unsubscribe shares the per-IP hourly subscription rate limit', async () =>
   const kv = createKv(new Map([['subcount:total', '0']]));
   for (let i = 0; i < 10; i += 1) {
     const response = await onUnsubscribe({
-      request: makeUnsubscribeRequest(`https://push.example.test/missing-${i}`),
+      request: makeUnsubscribeRequest(`https://fcm.googleapis.com/missing-${i}`),
       env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
     });
     assert.equal(response.status, 200);
   }
   const limited = await onUnsubscribe({
-    request: makeUnsubscribeRequest('https://push.example.test/missing-last'),
+    request: makeUnsubscribeRequest('https://fcm.googleapis.com/missing-last'),
     env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
   });
   assert.equal(limited.status, 429);
@@ -172,7 +172,7 @@ test('unsubscribe returns 503 when KV access fails', async () => {
     async delete() {},
   };
   const response = await onUnsubscribe({
-    request: makeUnsubscribeRequest('https://push.example.test/sub'),
+    request: makeUnsubscribeRequest('https://fcm.googleapis.com/sub'),
     env: { PUBLIC_ORIGIN: ORIGIN, PUSH_KV: kv },
   });
   assert.equal(response.status, 503);
@@ -186,7 +186,7 @@ test('notification worker processes KV cursor pages', async () => {
   const store = new Map();
   for (const name of ['sub1', 'sub2']) {
     store.set(name, JSON.stringify({
-      subscription: subscription(`https://push.example.test/${name}`),
+      subscription: subscription(`https://fcm.googleapis.com/${name}`),
       nextExpiry: today,
       expiryDates: [today, next],
       notifyHour: 6,
@@ -363,7 +363,7 @@ test('送信後は次回の期限に対する daysUntil を保存する', async 
 test('reminders only read subscription keys and skip bookkeeping entries', async () => {
   const now = new Date('2026-11-23T21:00:00Z'); // JST 06:00, 2026-11-24
   const today = jstDate(now);
-  const endpoint = 'https://push.example.test/sub';
+  const endpoint = 'https://fcm.googleapis.com/sub';
   const store = new Map([
     [endpoint, JSON.stringify({
       subscription: subscription(endpoint),

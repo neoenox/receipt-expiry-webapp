@@ -1,6 +1,7 @@
 import { clientIp, json, readJsonWithLimit, requireSameOriginJson } from '../../shared/http.js';
 import { SUBSCRIPTION_RATE, isSubscriptionRateLimited } from '../../shared/limits.js';
 import { jstDate } from '../../shared/schedule.js';
+import { isAllowedPushEndpoint, parsePushAllowlist } from '../../shared/webpush.js';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_BODY_BYTES = 4096;
@@ -10,14 +11,9 @@ const CAP_INSTANCE_NAME = 'subscription-cap';
 const CAP_URL = 'https://subscription-cap/';
 
 
-function validEndpoint(endpoint) {
-  if (!endpoint || endpoint.length > 1000) return false;
-  try {
-    const url = new URL(endpoint);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && Boolean(url.hostname);
-  } catch {
-    return false;
-  }
+// 送信先として許可してよい endpoint か（SSRF 対策）。既定の Push Service + 環境変数の追加分。
+function validEndpoint(endpoint, extraHosts) {
+  return isAllowedPushEndpoint(endpoint, extraHosts);
 }
 
 function validDates(value) {
@@ -125,7 +121,7 @@ export async function onRequestPost({ request, env }) {
   const endpoint = typeof subscription?.endpoint === 'string' ? subscription.endpoint : '';
   const p256dh = typeof subscription?.keys?.p256dh === 'string' ? subscription.keys.p256dh : '';
   const auth = typeof subscription?.keys?.auth === 'string' ? subscription.keys.auth : '';
-  if (!validEndpoint(endpoint) || !p256dh || !auth) {
+  if (!validEndpoint(endpoint, parsePushAllowlist(env?.PUSH_ENDPOINT_ALLOWLIST)) || !p256dh || !auth) {
     return json({ error: { code: 'INVALID_SUBSCRIPTION' } }, 400);
   }
 
@@ -163,7 +159,8 @@ export async function onRequestPost({ request, env }) {
 
   const requestedExpiry = DATE_PATTERN.test(body.nextExpiry || '') ? body.nextExpiry : null;
   const expiryDates = validDates(body.expiryDates);
-  const daysUntil = Number.isFinite(body.daysUntil) ? Math.max(-365, Math.min(365, Math.round(body.daysUntil))) : null;
+  // クライアントから届く daysUntil は使わない。送信時の残日数は nextExpiry と today から再計算する
+  // （登録時点の値を信じると、期限日に古い日数で通知してしまう）。
   const notifyHour = Number.isFinite(body.notifyHour) ? Math.max(0, Math.min(23, Math.round(body.notifyHour))) : 6;
   if (!kv) return json({ ok: true });
 

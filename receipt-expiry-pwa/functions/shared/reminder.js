@@ -1,4 +1,5 @@
 import { jstDate, shouldSendAtHour } from './schedule.js';
+import { isAllowedPushEndpoint } from './webpush.js';
 
 export const REMINDER_TITLE = 'レシート賞味期限';
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -57,7 +58,7 @@ export function buildReminderBody(daysUntil) {
  * OCI と Cloudflare Worker の両方から呼べるよう、KV と Web Push 送信関数を
  * 引数で受け取る（副作用をこのモジュールに閉じ込めない）。
  */
-export async function sendReminders({ kv, sendNotification, vapid, now = new Date(), listLimit = 200 }) {
+export async function sendReminders({ kv, sendNotification, vapid, now = new Date(), listLimit = 200, allowedHosts = [] }) {
   const { publicKey, privateKey } = vapid || {};
   if (!publicKey || !privateKey) return 0;
 
@@ -79,6 +80,10 @@ export async function sendReminders({ kv, sendNotification, vapid, now = new Dat
         continue;
       }
       if (!entry?.subscription?.endpoint || !entry.nextExpiry) continue;
+      // 送信先は既定の Push Service（+ PUSH_ENDPOINT_ALLOWLIST）に限定する。
+      // 任意 URL が保存されていると Cron が内部ネットワークへ POST してしまう（SSRF）。
+      // 許可外は削除せずスキップする（自己ホストを後から allowlist に追加すれば再開できる）。
+      if (!isAllowedPushEndpoint(entry.subscription.endpoint, allowedHosts)) continue;
 
       const expiryDates = validExpiryDates(entry);
       const notified = notifiedExpirySet(entry);

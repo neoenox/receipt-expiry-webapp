@@ -13,6 +13,11 @@ crons = ["0 * * * *"]
 binding = "PUSH_KV"
 id = "144d3da77b74483f92a3397b0bf5647e"
 
+# 送信先の追加許可ホスト（カンマ区切り）。空なら既定の Push Service（FCM / Mozilla / WNS / Apple）のみ。
+# 自己ホストの Push サーバー（ntfy 等）を使う場合だけ設定する。任意 URL を許可すると SSRF になる。
+[vars]
+PUSH_ENDPOINT_ALLOWLIST = ""
+
 # VAPID 公開鍵 / 秘密鍵は secret として登録する (wrangler secret put)。
 # 公開鍵は Pages 側の /api/push/config からも参照するため、両方に設定すること。
 [env.production]
