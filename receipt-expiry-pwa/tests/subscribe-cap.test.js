@@ -125,7 +125,7 @@ test('同時 20 購読でも上限を超えず、1001 件目以降が拒否さ�
   const env = envOf(kv, cap);
 
   const responses = await Promise.all(Array.from({ length: 20 }, (_, index) => onSubscribe({
-    request: subscribeRequest(`https://push.example.test/race-${index}`, `203.0.113.${100 + index}`),
+    request: subscribeRequest(`https://fcm.googleapis.com/race-${index}`, `203.0.113.${100 + index}`),
     env,
   })));
 
@@ -140,7 +140,7 @@ test('同時 20 購読でも上限を超えず、1001 件目以降が拒否さ�
   }
 
   assert.equal(cap.total(), CAP, 'DO 側のカウンタが上限で止まること');
-  const registered = [...store.keys()].filter((key) => key.startsWith('https://push.example.test/race-'));
+  const registered = [...store.keys()].filter((key) => key.startsWith('https://fcm.googleapis.com/race-'));
   assert.equal(registered.length, 1, '拒否された購読は KV に書かれないこと');
 });
 
@@ -151,7 +151,7 @@ test('空き枠が複数あるときは空き枠の数だけ同時購読を受�
   const env = envOf(kv, cap);
 
   const responses = await Promise.all(Array.from({ length: 20 }, (_, index) => onSubscribe({
-    request: subscribeRequest(`https://push.example.test/slot-${index}`, `203.0.114.${10 + index}`),
+    request: subscribeRequest(`https://fcm.googleapis.com/slot-${index}`, `203.0.114.${10 + index}`),
     env,
   })));
 
@@ -167,17 +167,17 @@ test('DO のストレージが空でも KV の件数を初期値として上限�
   const env = envOf(kv, cap);
 
   const rejected = await onSubscribe({
-    request: subscribeRequest('https://push.example.test/over-cap', '203.0.113.150'),
+    request: subscribeRequest('https://fcm.googleapis.com/over-cap', '203.0.113.150'),
     env,
   });
   assert.equal(rejected.status, 429);
   assert.equal((await rejected.json()).error.code, 'RATE_LIMIT_EXCEEDED');
   assert.equal(cap.total(), CAP, '初期値が DO に永続化されること');
-  assert.equal(store.has('https://push.example.test/over-cap'), false);
+  assert.equal(store.has('https://fcm.googleapis.com/over-cap'), false);
 });
 
 test('登録済み endpoint の再登録は枠を消費しない', async () => {
-  const endpoint = 'https://push.example.test/already-registered';
+  const endpoint = 'https://fcm.googleapis.com/already-registered';
   const store = new Map([[TOTAL_KEY, String(CAP)], [endpoint, subscriptionEntry(endpoint)]]);
   const kv = createKv(store);
   const cap = createCapDo();
@@ -190,14 +190,14 @@ test('登録済み endpoint の再登録は枠を消費しない', async () => {
 });
 
 test('unsubscribe で枠が戻り、次の購読が受け付けられる', async () => {
-  const endpoint = 'https://push.example.test/existing';
+  const endpoint = 'https://fcm.googleapis.com/existing';
   const store = new Map([[TOTAL_KEY, String(CAP)], [endpoint, subscriptionEntry(endpoint)]]);
   const kv = createKv(store);
   const cap = createCapDo();
   const env = envOf(kv, cap);
 
   const rejected = await onSubscribe({
-    request: subscribeRequest('https://push.example.test/new-1', '203.0.113.170'),
+    request: subscribeRequest('https://fcm.googleapis.com/new-1', '203.0.113.170'),
     env,
   });
   assert.equal(rejected.status, 429);
@@ -210,7 +210,7 @@ test('unsubscribe で枠が戻り、次の購読が受け付けられる', async
   assert.equal(store.get(TOTAL_KEY), String(CAP - 1), 'KV 側にも反映されること');
 
   const accepted = await onSubscribe({
-    request: subscribeRequest('https://push.example.test/new-2', '203.0.113.172'),
+    request: subscribeRequest('https://fcm.googleapis.com/new-2', '203.0.113.172'),
     env,
   });
   assert.equal(accepted.status, 200);
@@ -224,28 +224,28 @@ test('未登録 endpoint の unsubscribe は DO の枠を戻さない', async ()
   const env = envOf(kv, cap);
 
   const response = await onUnsubscribe({
-    request: unsubscribeRequest('https://push.example.test/unknown', '203.0.113.180'),
+    request: unsubscribeRequest('https://fcm.googleapis.com/unknown', '203.0.113.180'),
     env,
   });
   assert.equal(response.status, 200);
   assert.equal(cap.total(), null, '減算のために DO を呼ばないこと');
   assert.equal(store.get(TOTAL_KEY), '7');
-  assert.equal(store.has('https://push.example.test/unknown'), false);
+  assert.equal(store.has('https://fcm.googleapis.com/unknown'), false);
 });
 
 test('KV フォールバック（DO 無し）でも上限超過の購読は拒否される', async () => {
   const full = createKv(new Map([[TOTAL_KEY, String(CAP)]]));
   const rejected = await onSubscribe({
-    request: subscribeRequest('https://push.example.test/fallback-full', '203.0.113.190'),
+    request: subscribeRequest('https://fcm.googleapis.com/fallback-full', '203.0.113.190'),
     env: envOf(full),
   });
   assert.equal(rejected.status, 429);
   assert.equal((await rejected.json()).error.code, 'RATE_LIMIT_EXCEEDED');
-  assert.equal(full.store.has('https://push.example.test/fallback-full'), false);
+  assert.equal(full.store.has('https://fcm.googleapis.com/fallback-full'), false);
 
   const almost = createKv(new Map([[TOTAL_KEY, String(CAP - 1)]]));
   const accepted = await onSubscribe({
-    request: subscribeRequest('https://push.example.test/fallback-ok', '203.0.113.191'),
+    request: subscribeRequest('https://fcm.googleapis.com/fallback-ok', '203.0.113.191'),
     env: envOf(almost),
   });
   assert.equal(accepted.status, 200);
@@ -255,11 +255,11 @@ test('KV フォールバック（DO 無し）でも上限超過の購読は拒�
 test('KV フォールバックは total キーが無いとき走査して上限を判定する', async () => {
   const store = new Map();
   for (let index = 0; index < CAP; index += 1) {
-    store.set(`https://push.example.test/existing-${index}`, subscriptionEntry(`https://push.example.test/existing-${index}`));
+    store.set(`https://fcm.googleapis.com/existing-${index}`, subscriptionEntry(`https://fcm.googleapis.com/existing-${index}`));
   }
   const kv = createKv(store);
   const response = await onSubscribe({
-    request: subscribeRequest('https://push.example.test/after-scan', '203.0.113.195'),
+    request: subscribeRequest('https://fcm.googleapis.com/after-scan', '203.0.113.195'),
     env: envOf(kv),
   });
   assert.equal(response.status, 429);

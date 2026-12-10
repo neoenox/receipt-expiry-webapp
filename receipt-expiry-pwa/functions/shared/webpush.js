@@ -148,12 +148,83 @@ function concatBytes(...parts) {
 }
 
 /**
+ * 既定で許可する Push Service のホスト（サフィックス一致）。
+ * Web Push の endpoint は「利用者のブラウザが発行した Push Service の URL」なので、
+ * ここに無いホストは `PUSH_ENDPOINT_ALLOWLIST` で明示的に追加する。
+ * 任意 URL を許可すると、サーバーからの POST を内部ネットワークへ向けられる（SSRF）。
+ */
+export const DEFAULT_PUSH_HOSTS = Object.freeze([
+  'fcm.googleapis.com',        // Chrome / Edge (FCM)
+  'push.services.mozilla.com', // Firefox (updates.push.services.mozilla.com)
+  'notify.windows.com',        // WNS (*.notify.windows.com)
+  'push.apple.com',            // Safari (web.push.apple.com)
+]);
+
+/** `PUSH_ENDPOINT_ALLOWLIST`（カンマ区切り）を配列にする。 */
+export function parsePushAllowlist(raw) {
+  return String(raw || '')
+    .split(',')
+    .map((host) => host.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** IP リテラル（IPv4 / [IPv6]）か。ホスト名 allowlist でしか通さない。 */
+function isIpLiteral(hostname) {
+  if (hostname.startsWith('[') && hostname.endsWith(']')) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) return true;
+  // ブラケット無しの IPv6 は URL パースでは起きないが、念のため。
+  return hostname.includes(':');
+}
+
+/** 明らかに内部を指すホスト名。 */
+function isInternalHost(hostname) {
+  return hostname === 'localhost'
+    || hostname === 'metadata.google.internal'
+    || hostname.endsWith('.local')
+    || hostname.endsWith('.internal')
+    || hostname.endsWith('.localhost');
+}
+
+/**
+ * 送信先として許可してよい endpoint か。
+ * - https のみ（http は開発でも不可。自己ホストは allowlist で https を指定する）
+ * - userinfo 付き（`https://user@host/`）は不可
+ * - IP リテラル・localhost・`.local` / `.internal` は不可
+ * - 既定の Push Service または `extraHosts` のサフィックス一致のみ許可
+ */
+export function isAllowedPushEndpoint(endpoint, extraHosts = []) {
+  if (typeof endpoint !== 'string' || !endpoint || endpoint.length > 1000) return false;
+  let url;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:') return false;
+  if (url.username || url.password) return false;
+
+  const host = url.hostname.toLowerCase();
+  if (!host) return false;
+
+  const extra = extraHosts.map((value) => String(value).toLowerCase()).filter(Boolean);
+  // IP リテラルと内部ホスト名は、明示的に allowlist へ書かれた場合だけ許可する
+  // （ローカルの Push スタブやオンプレの Push サーバー用。既定では常に拒否）。
+  if (isIpLiteral(host) || isInternalHost(host)) return extra.includes(host);
+
+  const allowed = [...DEFAULT_PUSH_HOSTS, ...extra];
+  return allowed.some((entry) => host === entry || host.endsWith(`.${entry}`));
+}
+
+/**
  * 購読先へプッシュ通知を送る。reminder.js の sendNotification に渡す形。
  * 404 / 410 は caller (reminder.js) が購読削除を処理できるよう statusCode を付ける。
+ *
+ * `vapid.allowedHosts` は `parsePushAllowlist(env.PUSH_ENDPOINT_ALLOWLIST)` を渡す。
+ * 許可外の endpoint は送信前に弾く（redirect も追わない）。
  */
 export async function sendNotification(subscription, payload, vapid) {
   const endpoint = subscription?.endpoint;
-  if (!endpoint || !/^https?:\/\//.test(endpoint)) throw new Error('Invalid endpoint');
+  if (!isAllowedPushEndpoint(endpoint, vapid?.allowedHosts || [])) throw new Error('Invalid endpoint');
   const url = new URL(endpoint);
   const body = await encryptPayload(subscription, payload);
   const subject = vapid.subject || 'mailto:admin@localhost';
@@ -161,6 +232,8 @@ export async function sendNotification(subscription, payload, vapid) {
 
   const response = await fetch(endpoint, {
     method: 'POST',
+    // 3xx を追うと allowlist 外へ飛ばされる。追従せず失敗させる。
+    redirect: 'manual',
     headers: {
       'Content-Type': 'application/octet-stream',
       'Content-Encoding': 'aes128gcm',

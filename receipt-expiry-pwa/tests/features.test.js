@@ -304,7 +304,7 @@ test('reminder advances to the next expiry after notifying', async () => {
   };
   const now = new Date('2026-11-23T21:00:00Z'); // JST 06:00
   store.set('sub1', JSON.stringify({
-    subscription: { endpoint: 'https://example.test/push' },
+    subscription: { endpoint: 'https://fcm.googleapis.com/push' },
     nextExpiry: '2026-11-24',
     expiryDates: ['2026-11-24', '2026-11-30', '2026-12-05'],
     notifyHour: 6,

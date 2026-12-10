@@ -18,7 +18,7 @@ function memoryStorage(initial = {}) {
   };
 }
 
-function subscription(endpoint = 'https://push.example.test/sub') {
+function subscription(endpoint = 'https://fcm.googleapis.com/sub') {
   return {
     endpoint,
     toJSON: () => ({ endpoint, keys: { p256dh: 'p256dh-test', auth: 'auth-test' } }),
@@ -101,7 +101,7 @@ function createHarness({ items = [], endpoint, status = 201 } = {}) {
 /* ---------- 純粋関数 ---------- */
 
 const samplePayload = {
-  subscription: { endpoint: 'https://push.example.test/sub', keys: { p256dh: 'p', auth: 'a' } },
+  subscription: { endpoint: 'https://fcm.googleapis.com/sub', keys: { p256dh: 'p', auth: 'a' } },
   nextExpiry: '2025-01-05',
   expiryDates: ['2025-01-10', '2025-01-05'],
   daysUntil: 4,
@@ -114,7 +114,7 @@ test('pushPayloadFingerprint: キー順が違っても同じ指紋になる', ()
     daysUntil: 4,
     expiryDates: ['2025-01-10', '2025-01-05'],
     nextExpiry: '2025-01-05',
-    subscription: { keys: { auth: 'a', p256dh: 'p' }, endpoint: 'https://push.example.test/sub' },
+    subscription: { keys: { auth: 'a', p256dh: 'p' }, endpoint: 'https://fcm.googleapis.com/sub' },
   };
   assert.equal(pushPayloadFingerprint(reordered), pushPayloadFingerprint(samplePayload));
 });
@@ -128,7 +128,7 @@ test('pushPayloadFingerprint: endpoint / notifyHour / 期限日が変われば�
   const base = pushPayloadFingerprint(samplePayload);
   assert.notEqual(pushPayloadFingerprint({
     ...samplePayload,
-    subscription: { endpoint: 'https://push.example.test/other', keys: { p256dh: 'p', auth: 'a' } },
+    subscription: { endpoint: 'https://fcm.googleapis.com/other', keys: { p256dh: 'p', auth: 'a' } },
   }), base);
   assert.notEqual(pushPayloadFingerprint({ ...samplePayload, notifyHour: 8 }), base);
   assert.notEqual(pushPayloadFingerprint({ ...samplePayload, expiryDates: ['2025-01-11', '2025-01-05'] }), base);
@@ -197,13 +197,13 @@ test('syncPushReminder: 期限日が変われば再送する', async () => {
 });
 
 test('syncPushReminder: endpoint が変われば再送する', async () => {
-  const harness = createHarness({ items: [{ id: 'a', expiryDate: '2025-01-10' }], endpoint: 'https://push.example.test/one' });
+  const harness = createHarness({ items: [{ id: 'a', expiryDate: '2025-01-10' }], endpoint: 'https://fcm.googleapis.com/one' });
   try {
     await harness.settings.syncPushReminder();
-    harness.setEndpoint('https://push.example.test/two');
+    harness.setEndpoint('https://fcm.googleapis.com/two');
     await harness.settings.syncPushReminder();
     assert.equal(harness.posts.length, 2);
-    assert.equal(harness.posts[1].body.subscription.endpoint, 'https://push.example.test/two');
+    assert.equal(harness.posts[1].body.subscription.endpoint, 'https://fcm.googleapis.com/two');
   } finally {
     harness.restore();
   }

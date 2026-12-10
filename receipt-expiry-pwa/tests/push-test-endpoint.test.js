@@ -23,7 +23,7 @@ async function testKeys() {
   return keys;
 }
 
-async function subscription(endpoint = 'https://push.example.test/test') {
+async function subscription(endpoint = 'https://fcm.googleapis.com/test') {
   const { p256dh, auth } = await testKeys();
   return { endpoint, keys: { p256dh, auth } };
 }
@@ -135,7 +135,7 @@ test('test notification requires a same-origin JSON request', async () => {
 });
 
 test('test notification sends exactly one push to the given subscription', async () => {
-  const subscribed = await subscription('https://push.example.test/one');
+  const subscribed = await subscription('https://fcm.googleapis.com/one');
   await withStubbedFetch(async () => new Response(null, { status: 201 }), async (calls) => {
     const response = await onRequestPost({
       request: makeRequest({ subscription: subscribed, daysUntil: 1 }),
@@ -155,7 +155,7 @@ test('test notification reports a gone subscription as 410', async () => {
   for (const status of [404, 410]) {
     await withStubbedFetch(async () => new Response(null, { status }), async () => {
       const response = await onRequestPost({
-        request: makeRequest({ subscription: await subscription(`https://push.example.test/gone-${status}`), daysUntil: 0 }),
+        request: makeRequest({ subscription: await subscription(`https://fcm.googleapis.com/gone-${status}`), daysUntil: 0 }),
         env: await configuredEnv(),
       });
       assert.equal(response.status, 410);
@@ -167,7 +167,7 @@ test('test notification reports a gone subscription as 410', async () => {
 test('test notification maps an unusable push service response to 502', async () => {
   await withStubbedFetch(async () => new Response(null, { status: 500 }), async () => {
     const response = await onRequestPost({
-      request: makeRequest({ subscription: await subscription('https://push.example.test/error'), daysUntil: 0 }),
+      request: makeRequest({ subscription: await subscription('https://fcm.googleapis.com/error'), daysUntil: 0 }),
       env: await configuredEnv(),
     });
     assert.equal(response.status, 502);
@@ -178,7 +178,7 @@ test('test notification maps an unusable push service response to 502', async ()
 test('test notification is rate limited per IP with KV', async () => {
   const kv = createKv();
   const env = await configuredEnv({ PUSH_KV: kv });
-  const subscribed = await subscription('https://push.example.test/rate-kv');
+  const subscribed = await subscription('https://fcm.googleapis.com/rate-kv');
 
   await withStubbedFetch(async () => new Response(null, { status: 201 }), async () => {
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -212,7 +212,7 @@ test('test notification is rate limited per IP with KV', async () => {
 
 test('test notification falls back to an in-process limit when KV is unavailable', async () => {
   const env = await configuredEnv();
-  const subscribed = await subscription('https://push.example.test/rate-local');
+  const subscribed = await subscription('https://fcm.googleapis.com/rate-local');
 
   await withStubbedFetch(async () => new Response(null, { status: 201 }), async (calls) => {
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -240,7 +240,7 @@ test('test notification keeps working when KV reads throw', async () => {
   });
   await withStubbedFetch(async () => new Response(null, { status: 201 }), async (calls) => {
     const response = await onRequestPost({
-      request: makeRequest({ subscription: await subscription('https://push.example.test/kv-down'), daysUntil: 3 }),
+      request: makeRequest({ subscription: await subscription('https://fcm.googleapis.com/kv-down'), daysUntil: 3 }),
       env,
     });
     assert.equal(response.status, 200);
