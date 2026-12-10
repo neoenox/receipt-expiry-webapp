@@ -202,6 +202,8 @@ async function runReminders() {
     vapid: { publicKey, privateKey },
     now: new Date(),
     listLimit: 200,
+    // 送信先は既定の Push Service（+ PUSH_ENDPOINT_ALLOWLIST）に限定する。
+    allowedHosts: parsePushAllowlist(process.env.PUSH_ENDPOINT_ALLOWLIST),
   });
 }
 
