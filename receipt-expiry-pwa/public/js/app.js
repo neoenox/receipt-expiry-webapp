@@ -1,10 +1,10 @@
-import { initDB, addItemsBulk, getAllItemsSorted, updateItem, deleteItem, deleteItemsWithHistory, enqueueAnalysis, addConsumption, listConsumption, saveExpiryHint, listExpiryHints, addShoppingItems, listShoppingItems, deleteShoppingItem } from './db.js';
+import { initDB, addItemsBulk, getAllItemsSorted, updateItem, deleteItemsWithHistory, enqueueAnalysis, listConsumption, saveExpiryHint, listExpiryHints, addShoppingItems, listShoppingItems, deleteShoppingItem } from './db.js';
 import { processReceiptImage, renderPreviewCanvas, loadImageElement } from './imageProcessor.js';
 import { analyzeReceipt } from './apiClient.js';
 import { isValidDate, todayISO, defaultExpiryISO, daysUntilDate, expiryUrgency } from './dates.js';
 import { newId } from './ids.js';
 import { createQueuedAnalysis } from './queue.js';
-import { createConsumption, summarizeHistory } from './history.js';
+import { summarizeHistory } from './history.js';
 import { createExpiryHint, buildHintMap, normalizeFoodName } from './learning.js';
 import { filterAndSortItems, annotateResultItems, mergeQuantity, bulkDeleteMessage } from './inventory.js';
 import { buildShoppingSuggestions } from './features2.js';
@@ -663,8 +663,9 @@ async function finishConsume(reason) {
   const item = state.consumeTarget;
   if (!item) return;
   try {
-    await addConsumption(createConsumption(item, reason));
-    await deleteItem(item.id);
+    // 在庫削除と履歴追加は deleteItemsWithHistory の単一トランザクションで行う。
+    // 別トランザクションだと履歴だけ残って在庫が残り、再操作で履歴が重複する。
+    await deleteItemsWithHistory([item], reason);
     state.consumeTarget = null;
     closeModal(ui.consumeModal);
     closeModal(ui.editModal);
