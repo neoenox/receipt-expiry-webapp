@@ -1,4 +1,4 @@
-import { initDB, addItemsBulk, getAllItemsSorted, updateItem, deleteItem, deleteItemsWithHistory, enqueueAnalysis, addConsumption, listConsumption, saveExpiryHint, listExpiryHints, addShoppingItems, listShoppingItems, deleteShoppingItem } from './db.js';
+import { initDB, addItemsBulk, getAllItemsSorted, updateItem, deleteItem, deleteItemsWithHistory, saveAnalysisResult, enqueueAnalysis, addConsumption, listConsumption, saveExpiryHint, listExpiryHints, addShoppingItems, listShoppingItems, deleteShoppingItem } from './db.js';
 import { processReceiptImage, renderPreviewCanvas, loadImageElement } from './imageProcessor.js';
 import { analyzeReceipt } from './apiClient.js';
 import { isValidDate, todayISO, defaultExpiryISO, daysUntilDate, expiryUrgency } from './dates.js';
@@ -580,8 +580,9 @@ async function saveResult() {
 
   ui.resultSave.disabled = true;
   try {
-    if (items.length) await addItemsBulk(items);
-    for (const updated of mergedById.values()) await updateItem(updated);
+    // 新規追加と重複マージを 1 トランザクションで保存する。
+    // 2段に分けると途中失敗で一部だけ残り、再試行で新規項目が重複登録される。
+    await saveAnalysisResult({ newItems: items, updates: [...mergedById.values()] });
     closeModal(ui.resultModal);
     await refreshItems();
     const total = items.length + mergedById.size;

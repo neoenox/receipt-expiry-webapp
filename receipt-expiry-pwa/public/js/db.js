@@ -125,6 +125,70 @@ export function updateItem(item) {
   return withStore('readwrite', (store) => { store.put(item); });
 }
 
+/** 1 トランザクションで書き込み、complete で resolve / 途中失敗は abort して reject する。 */
+function runWriteTransaction(db, storeNames, writer) {
+  return new Promise((resolve, reject) => {
+    let tx;
+    try {
+      tx = db.transaction(storeNames, 'readwrite');
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('データベース処理に失敗しました。'));
+    tx.onabort = () => reject(tx.error || new Error('データベース処理が中止されました。'));
+    try {
+      writer(tx);
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        // abort済みでも元の原因を返す。
+      }
+      reject(error);
+    }
+  });
+}
+
+/**
+ * 解析結果の保存（新規追加 + 既存マージ）を `food_items` の単一 readwrite トランザクションで行う。
+ * 1件でも書き込みに失敗するとトランザクション全体が abort されるので、
+ * 「新規だけ保存された / 先行更新だけ残った」という部分保存にならない。
+ * 失敗時に何も残らないため、そのまま再試行しても重複登録されない。
+ *
+ * 新規項目の id と createdAt は addItemsBulk と同じ規則でここで採番する。
+ * updates は id を持つ既存項目（マージ後の値）を想定する。
+ *
+ * @param {{ newItems?: Array<object>, updates?: Array<object> }} result
+ * @returns {Promise<{ inserted: number, updated: number }>}
+ */
+export function saveAnalysisResult({ newItems = [], updates = [] } = {}) {
+  if (!Array.isArray(newItems) || !Array.isArray(updates)) {
+    return Promise.reject(new TypeError('解析結果の保存内容が不正です。'));
+  }
+  // 更新対象は既存の在庫なので、id が無いと keyPath に載せられない。書き込み前に止める。
+  if (updates.some((item) => !item || typeof item.id !== 'string' || item.id === '')) {
+    return Promise.reject(new TypeError('更新対象の食材情報が不正です。'));
+  }
+
+  const now = Date.now();
+  const created = newItems
+    .filter(Boolean)
+    .map((item, index) => ({ ...item, id: newId('id'), createdAt: now + index }));
+  if (created.length === 0 && updates.length === 0) {
+    return Promise.resolve({ inserted: 0, updated: 0 });
+  }
+
+  return initDB()
+    .then((db) => runWriteTransaction(db, STORE.items, (tx) => {
+      const store = tx.objectStore(STORE.items);
+      for (const item of created) store.put(item);
+      for (const item of updates) store.put(item);
+    }))
+    .then(() => ({ inserted: created.length, updated: updates.length }));
+}
+
 export function deleteItem(id) {
   return withStore('readwrite', (store) => { store.delete(id); });
 }
