@@ -13,6 +13,7 @@ import { onRequestGet as onPushConfig } from '../functions/api/push/config.js';
 import { onRequestPost as onPushTest } from '../functions/api/push/test.js';
 import { createKvAdapter } from './kv-adapter.js';
 import { SECURITY_HEADERS } from './security-headers.js';
+import { parsePushAllowlist } from '../functions/shared/webpush.js';
 import { sendReminders } from '../functions/shared/reminder.js';
 import { errorResponse } from '../functions/shared/http.js';
 
@@ -55,6 +56,8 @@ function apiEnv() {
     // 秘密鍵はハンドラへ渡すだけで、ログにもレスポンスにも出さない。
     VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || '',
     VAPID_SUBJECT: process.env.VAPID_SUBJECT || '',
+    // 送信先 allowlist（カンマ区切り）。空なら既定の Push Service のみ。
+    PUSH_ENDPOINT_ALLOWLIST: process.env.PUSH_ENDPOINT_ALLOWLIST || '',
     RATE_LIMIT_KV: KV,
     PUSH_KV: KV,
     SUPPORT_URL: process.env.SUPPORT_URL,

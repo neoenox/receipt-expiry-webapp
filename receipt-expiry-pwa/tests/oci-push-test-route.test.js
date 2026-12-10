@@ -56,6 +56,8 @@ async function startServer(t, env) {
       PUBLIC_ORIGIN: origin,
       REMINDERS_ENABLED: '0',
       SECURITY_HEADERS: '0',
+      // ローカルの Push スタブは http://127.0.0.1。SSRF 対策で IP は明示許可した場合だけ通る。
+      PUSH_ENDPOINT_ALLOWLIST: '127.0.0.1',
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

@@ -175,3 +175,9 @@ test('IP literal / localhost are allowed only when explicitly listed', () => {
   // 既定の allowlist に IP を混ぜても、書かれていない IP は通らない。
   assert.equal(isAllowedPushEndpoint('https://10.0.0.5/push', ['127.0.0.1']), false);
 });
+
+test('http is allowed only for an explicitly listed host', () => {
+  assert.equal(isAllowedPushEndpoint('http://fcm.googleapis.com/x'), false, '既定サービスでも http は不可');
+  assert.equal(isAllowedPushEndpoint('http://127.0.0.1:8080/push'), false);
+  assert.equal(isAllowedPushEndpoint('http://127.0.0.1:8080/push', ['127.0.0.1']), true, 'ローカルスタブ用');
+});

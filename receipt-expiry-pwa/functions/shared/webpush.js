@@ -200,13 +200,16 @@ export function isAllowedPushEndpoint(endpoint, extraHosts = []) {
   } catch {
     return false;
   }
-  if (url.protocol !== 'https:') return false;
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
   if (url.username || url.password) return false;
 
   const host = url.hostname.toLowerCase();
   if (!host) return false;
 
   const extra = extraHosts.map((value) => String(value).toLowerCase()).filter(Boolean);
+  // http は明示的に allowlist したホストだけ許可する（ローカルの Push スタブ・オンプレ用）。
+  // 既定の Push Service はすべて https なので、通常運用で http は選ばれない。
+  if (url.protocol === 'http:') return extra.includes(host);
   // IP リテラルと内部ホスト名は、明示的に allowlist へ書かれた場合だけ許可する
   // （ローカルの Push スタブやオンプレの Push サーバー用。既定では常に拒否）。
   if (isIpLiteral(host) || isInternalHost(host)) return extra.includes(host);
