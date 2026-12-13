@@ -13,6 +13,7 @@ import { analyzePayloads } from './analysisFlow.js';
 import { createSettings, applyStoredTheme } from './settings.js';
 import { createQueueUI } from './queueUI.js';
 import { STORAGE_LABELS } from './domain.js';
+import { SWIPE_REVEAL_PX, clampSwipeOffset, isHorizontalSwipe, shouldOpenSwipe } from './swipe.js';
 
 applyStoredTheme();
 
@@ -101,6 +102,7 @@ const state = {
   focusBeforeModal: null,
   savingEdit: false,
   didReloadForUpdate: false,
+  suppressCardClick: false,
 
   processingQueue: false,
   consumeTarget: null,
@@ -243,7 +245,18 @@ function renderList() {
     const expiry = card.querySelector('.item-expiry');
     expiry.textContent = item.expiryDate;
     expiry.dateTime = item.expiryDate;
-    card.querySelector('.item-card-main').addEventListener('click', () => openEditModal(item));
+    // スワイプで開いているときは編集を開かずに閉じる（誤タップ防止）。
+    card.querySelector('.item-card-main').addEventListener('click', () => {
+      if (state.suppressCardClick) {
+        state.suppressCardClick = false;
+        return;
+      }
+      if (card.classList.contains('is-swiped')) {
+        setSwipeOpen(card, false);
+        return;
+      }
+      openEditModal(item);
+    });
     ui.list.append(card);
   }
 
@@ -660,22 +673,111 @@ function removeEditedItem() {
   openModal(ui.consumeModal);
 }
 
-async function finishConsume(reason) {
-  const item = state.consumeTarget;
-  if (!item) return;
+/** 在庫から外して履歴に記録する（単品削除とスワイプ操作の共通処理）。 */
+async function recordConsumption(item, reason) {
   try {
     // 在庫削除と履歴追加は deleteItemsWithHistory の単一トランザクションで行う。
     // 別トランザクションだと履歴だけ残って在庫が残り、再操作で履歴が重複する。
     await deleteItemsWithHistory([item], reason);
-    state.consumeTarget = null;
-    closeModal(ui.consumeModal);
-    closeModal(ui.editModal);
     await refreshItems();
     await refreshHistorySummary();
     showToast(reason === 'eaten' ? '食べたとして記録しました。' : '捨てたとして記録しました。');
+    return true;
   } catch (error) {
     showToast(error.message || '記録に失敗しました。');
+    return false;
   }
+}
+
+async function finishConsume(reason) {
+  const item = state.consumeTarget;
+  if (!item) return;
+  state.consumeTarget = null;
+  closeModal(ui.consumeModal);
+  closeModal(ui.editModal);
+  await recordConsumption(item, reason);
+}
+
+/* ---------- スワイプ操作（左スワイプで「食べた / 捨てた」） ---------- */
+
+let swipeGesture = null;
+
+function setSwipeOpen(card, open) {
+  if (!card) return;
+  card.classList.toggle('is-swiped', open);
+  const actions = card.querySelector('.swipe-actions');
+  if (!actions) return;
+  actions.setAttribute('aria-hidden', String(!open));
+  for (const button of actions.querySelectorAll('button')) {
+    button.tabIndex = open ? 0 : -1;
+  }
+}
+
+function closeOpenSwipes(except = null) {
+  for (const card of ui.list.querySelectorAll('.item-card.is-swiped')) {
+    if (card !== except) setSwipeOpen(card, false);
+  }
+}
+
+function onListItemPointerDown(event) {
+  if (state.selectMode) return;
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  // 新しい操作が始まったら、直前のスワイプで抑止した click はもう来ない。
+  state.suppressCardClick = false;
+  // 開いたボタンを押したときはスワイプを開始しない。
+  if (event.target.closest('.swipe-action')) return;
+  const card = event.target.closest('.item-card');
+  if (!card) return;
+  closeOpenSwipes(card);
+  const wasOpen = card.classList.contains('is-swiped');
+  swipeGesture = {
+    card,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    wasOpen,
+    offset: wasOpen ? -SWIPE_REVEAL_PX : 0,
+    dragging: false,
+  };
+}
+
+function onListItemPointerMove(event) {
+  if (!swipeGesture || event.pointerId !== swipeGesture.pointerId) return;
+  const dx = event.clientX - swipeGesture.startX;
+  const dy = event.clientY - swipeGesture.startY;
+  if (!swipeGesture.dragging) {
+    // 縦方向の移動が大きいときはスクロールを優先する。
+    if (!isHorizontalSwipe(dx, dy)) return;
+    swipeGesture.dragging = true;
+    swipeGesture.card.classList.add('is-dragging');
+  }
+  swipeGesture.offset = clampSwipeOffset(dx, swipeGesture.wasOpen);
+  // カード本体をずらすのではなく、右側のアクション幅を広げる（食材名が見えなくなるのを防ぐ）。
+  const actions = swipeGesture.card.querySelector('.swipe-actions');
+  if (actions) actions.style.width = `${-swipeGesture.offset}px`;
+}
+
+function onListItemPointerUp(event) {
+  if (!swipeGesture || event.pointerId !== swipeGesture.pointerId) return;
+  const { card, dragging, offset } = swipeGesture;
+  swipeGesture = null;
+  card.classList.remove('is-dragging');
+  const actions = card.querySelector('.swipe-actions');
+  if (actions) actions.style.width = '';
+  if (!dragging) return;
+  // スワイプ直後の click で編集モーダルが開かないようにする（次の pointerdown で解除）。
+  state.suppressCardClick = true;
+  setSwipeOpen(card, shouldOpenSwipe(offset));
+}
+
+function onListItemClick(event) {
+  const button = event.target.closest('.swipe-action');
+  if (!button) return;
+  const card = button.closest('.item-card');
+  const item = state.items.find((entry) => entry.id === card?.dataset.id);
+  if (!item) return;
+  setSwipeOpen(card, false);
+  void recordConsumption(item, button.dataset.reason);
 }
 
 async function refreshHistorySummary() {
@@ -843,6 +945,11 @@ function wireEvents() {
   byId('bulk-delete-eaten').addEventListener('click', () => void finishBulkDelete('eaten'));
   byId('bulk-delete-discarded').addEventListener('click', () => void finishBulkDelete('discarded'));
   byId('bulk-delete-cancel').addEventListener('click', cancelBulkDelete);
+  ui.list.addEventListener('pointerdown', onListItemPointerDown);
+  ui.list.addEventListener('pointermove', onListItemPointerMove);
+  ui.list.addEventListener('pointerup', onListItemPointerUp);
+  ui.list.addEventListener('pointercancel', onListItemPointerUp);
+  ui.list.addEventListener('click', onListItemClick);
   ui.list.addEventListener('click', (event) => {
     if (!state.selectMode) return;
     const card = event.target.closest('.item-card');

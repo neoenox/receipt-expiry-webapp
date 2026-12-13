@@ -361,19 +361,25 @@
 
   <template id="item-card-template">
     <article class="item-card">
-      <label class="item-select hidden">
-        <input class="field-selected" type="checkbox" aria-label="この食材を選択">
-      </label>
-      <button class="item-card-main" type="button">
-        <span class="item-name"></span>
-        <span class="item-meta">
-          <span class="item-storage"></span>
-          <span class="item-quantity"></span>
-        </span>
-      </button>
-      <div class="item-right">
-        <span class="badge"></span>
-        <time class="item-expiry"></time>
+      <div class="item-card-surface">
+        <label class="item-select hidden">
+          <input class="field-selected" type="checkbox" aria-label="この食材を選択">
+        </label>
+        <button class="item-card-main" type="button">
+          <span class="item-name"></span>
+          <span class="item-meta">
+            <span class="item-storage"></span>
+            <span class="item-quantity"></span>
+          </span>
+        </button>
+        <div class="item-right">
+          <span class="badge"></span>
+          <time class="item-expiry"></time>
+        </div>
+      </div>
+      <div class="swipe-actions" aria-hidden="true">
+        <button class="swipe-action is-eaten" type="button" data-reason="eaten" tabindex="-1" aria-label="食べたとして記録">食べた</button>
+        <button class="swipe-action is-discarded" type="button" data-reason="discarded" tabindex="-1" aria-label="捨てたとして記録">捨てた</button>
       </div>
     </article>
   </template>

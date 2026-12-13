@@ -737,3 +737,57 @@ test('ad consent is required before ads load', async ({ page }) => {
   await expect(page.locator('#ad-consent')).toBeHidden();
   await expect(page.locator('#ad-status')).toContainText('無効');
 });
+
+test('swiping a card left reveals actions and records the reason', async ({ page }) => {
+  await page.goto('/');
+  await resetStorage(page);
+  await addItem(page, 'スワイプ牛乳', isoDaysFromToday(3));
+
+  const card = page.locator('.item-card', { hasText: 'スワイプ牛乳' });
+  await expect(card).toBeVisible();
+  const box = await card.boundingBox();
+
+  // 左へスワイプ（マウスでも pointer イベントで同じ経路を通る）。
+  await page.mouse.move(box.x + box.width - 24, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 160, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+
+  await expect(card).toHaveClass(/is-swiped/);
+  await expect(card.locator('.swipe-action.is-eaten')).toBeVisible();
+
+  // 開いた状態でカード本体を押しても編集モーダルは開かず、閉じるだけ。
+  await card.locator('.item-card-main').click();
+  await expect(card).not.toHaveClass(/is-swiped/);
+  await expect(page.locator('#edit-modal')).toHaveClass(/hidden/);
+
+  // もう一度スワイプして「捨てた」を押す。
+  await page.mouse.move(box.x + box.width - 24, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 160, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(card).toHaveClass(/is-swiped/, { timeout: 5000 });
+  await expect(card.locator('.swipe-action.is-discarded')).toBeVisible();
+  await card.locator('.swipe-action.is-discarded').click({ timeout: 5000 });
+
+  await expect(page.locator('.item-card', { hasText: 'スワイプ牛乳' })).toHaveCount(0);
+  await page.click('#settings-btn');
+  await expect(page.locator('#history-summary')).toContainText('捨てた 1件');
+  await page.click('#settings-close');
+});
+
+test('a short tap does not open the swipe actions', async ({ page }) => {
+  await page.goto('/');
+  await resetStorage(page);
+  await addItem(page, 'タップ卵', isoDaysFromToday(5));
+
+  const card = page.locator('.item-card', { hasText: 'タップ卵' });
+  const box = await card.boundingBox();
+  await page.mouse.move(box.x + box.width - 40, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 46, box.y + box.height / 2, { steps: 2 });
+  await page.mouse.up();
+
+  await expect(card).not.toHaveClass(/is-swiped/);
+  await expect(page.locator('#edit-modal')).toHaveClass(/hidden/);
+});
