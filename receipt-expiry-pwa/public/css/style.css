@@ -211,6 +211,49 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 .item-card:active { transform: translateY(0); }
 
+/* ---------- swipe actions（左スワイプで「食べた / 捨てた」を出す） ---------- */
+.item-card { padding: 0; gap: 0; -webkit-user-select: none; user-select: none; }
+.item-card-surface {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 14px 14px 18px;
+  background: var(--surface);
+  touch-action: pan-y;
+}
+.item-card.is-dragging .swipe-actions { transition: none; }
+.swipe-actions {
+  /* 閉じている間は触れない（アニメーション中に誤タップで削除しないため）。 */
+  pointer-events: none;
+  flex: 0 0 auto;
+  width: 0;
+  overflow: hidden;
+  display: flex;
+  transition: width .18s ease;
+}
+.item-card.is-swiped .swipe-actions { width: 9rem; }
+.swipe-action {
+  flex: 0 0 auto;
+  width: 4.5rem;
+  border: 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+}
+.item-card.is-swiped .swipe-actions { pointer-events: auto; }
+.swipe-action.is-eaten { background: var(--primary); color: var(--on-primary); }
+.swipe-action.is-discarded { background: var(--danger); }
+.swipe-action:focus-visible { outline: 3px solid rgba(16, 185, 129, .35); outline-offset: -3px; }
+@media (prefers-reduced-motion: reduce) {
+  .swipe-actions { transition: none; }
+}
+
+
 .item-card-main {
   flex: 1;
   min-width: 0;

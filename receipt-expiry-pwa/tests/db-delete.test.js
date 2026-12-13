@@ -236,12 +236,19 @@ test('a failing history write keeps a single item in stock and adds no history',
 
 test('the individual consume flow uses the single-transaction delete', () => {
   const source = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
-  const start = source.indexOf('async function finishConsume');
-  assert.ok(start >= 0, 'finishConsume が見つからない');
-  const body = source.slice(start, source.indexOf('\n}', start));
 
-  assert.match(body, /await deleteItemsWithHistory\(\[item\], reason\)/);
+  // finishConsume は共通処理に委譲し、スワイプ操作と同じ経路を通る。
+  const consumeStart = source.indexOf('async function finishConsume');
+  assert.ok(consumeStart >= 0, 'finishConsume が見つからない');
+  const consumeBody = source.slice(consumeStart, source.indexOf('\n}', consumeStart));
+  assert.match(consumeBody, /await recordConsumption\(item, reason\)/);
+
+  // 実際の削除は recordConsumption の中で単一トランザクションで行う。
+  const recordStart = source.indexOf('async function recordConsumption');
+  assert.ok(recordStart >= 0, 'recordConsumption が見つからない');
+  const recordBody = source.slice(recordStart, source.indexOf('\n}', recordStart));
+  assert.match(recordBody, /await deleteItemsWithHistory\(\[item\], reason\)/);
   // 別トランザクションの組み合わせに戻ると、履歴だけ残って在庫が残る。
-  assert.doesNotMatch(body, /await addConsumption\(/);
-  assert.doesNotMatch(body, /await deleteItem\(/);
+  assert.doesNotMatch(recordBody, /await addConsumption\(/);
+  assert.doesNotMatch(recordBody, /await deleteItem\(/);
 });

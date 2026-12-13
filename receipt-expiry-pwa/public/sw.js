@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'receipt-expiry-';
-const CACHE_NAME = `${CACHE_PREFIX}v13`;
+const CACHE_NAME = `${CACHE_PREFIX}v14`;
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -11,6 +11,7 @@ const STATIC_ASSETS = [
   '/js/features2.js',
   '/js/analysisFlow.js',
   '/js/calendarUI.js',
+  '/js/swipe.js',
 
   '/js/db.js',
   '/js/backup.js',
